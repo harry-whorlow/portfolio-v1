@@ -6,6 +6,28 @@ interface Props {}
 
 <div id="mouse-trailer" class="mouse-fade-animation"></div>
 
+<!-- Coming from another page on the site, the cursor picks up where it left off (saved on pageswap in the script below).
+     This runs as the page is parsed, before the first paint, so the system cursor never flashes back in between. -->
+<script is:inline>
+  (() => {
+    let saved = null;
+    try {
+      saved = JSON.parse(sessionStorage.getItem('custom-cursor') || 'null');
+    } catch {}
+    if (!saved || matchMedia('(hover: none), (pointer: coarse)').matches) return;
+
+    const mouse = document.getElementById('mouse');
+    const trailer = document.getElementById('mouse-trailer');
+    const trailerRadius = trailer.offsetWidth / 2;
+    document.documentElement.classList.add('custom-cursor');
+    mouse.style.left = `${saved.x - mouse.offsetWidth / 2}px`;
+    mouse.style.top = `${saved.y - mouse.offsetHeight / 2}px`;
+    trailer.style.transform = `translate(${saved.tx - trailerRadius}px, ${saved.ty - trailerRadius}px)`;
+    mouse.style.opacity = '1';
+    trailer.style.opacity = '1';
+  })();
+</script>
+
 <style is:global>
   .mouse-fade-animation {
     position: fixed;
@@ -35,6 +57,37 @@ interface Props {}
     width: 10px;
 
     z-index: 101;
+  }
+
+  /* during a page transition the cursor rides above the animation, rather than sinking with the old page and being
+     hidden under the new one's mask. The old and new cursors sit in the same place, so it just shows the new one. */
+  #mouse {
+    view-transition-name: cursor;
+  }
+
+  #mouse-trailer {
+    view-transition-name: cursor-trailer;
+  }
+
+  ::view-transition-group(cursor),
+  ::view-transition-group(cursor-trailer) {
+    animation: none;
+    mix-blend-mode: difference;
+  }
+
+  ::view-transition-old(cursor),
+  ::view-transition-old(cursor-trailer) {
+    display: none;
+  }
+
+  ::view-transition-new(cursor),
+  ::view-transition-new(cursor-trailer) {
+    animation: none;
+  }
+
+  /* the transition's overlay covers the page, so it needs hiding the system cursor too */
+  html.custom-cursor::view-transition {
+    cursor: none;
   }
 
   /* touch screens have no pointer to follow */
@@ -187,6 +240,33 @@ interface Props {}
     lastTime = performance.now();
     rafId = requestAnimationFrame(tick);
   };
+
+  // carried over from the last page (the inline script above has already put it on screen), so there's no fade in
+  const CURSOR_KEY = 'custom-cursor';
+  if (!isMobile && mouse && mouseTrailer) {
+    let saved: { x: number; y: number; tx: number; ty: number } | null = null;
+    try {
+      saved = JSON.parse(sessionStorage.getItem(CURSOR_KEY) ?? 'null');
+    } catch {}
+    if (saved) {
+      pointer.x = saved.x;
+      pointer.y = saved.y;
+      trailer.x = saved.tx;
+      trailer.y = saved.ty;
+      initialised = true;
+      hasBeenCalled = true;
+    }
+
+    // pageswap fires just before the next page takes over; pagehide covers browsers without it
+    const save = () => {
+      if (!hasBeenCalled) return;
+      try {
+        sessionStorage.setItem(CURSOR_KEY, JSON.stringify({ x: pointer.x, y: pointer.y, tx: trailer.x, ty: trailer.y }));
+      } catch {}
+    };
+    addEventListener('pageswap', save);
+    addEventListener('pagehide', save);
+  }
 
   if (!isMobile) {
     // hover elements

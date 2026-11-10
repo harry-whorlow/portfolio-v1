@@ -121,6 +121,7 @@ const last = weeks.at(-1)?.at(-1)?.date;
   import { createGraph } from './graph';
   import type { ContributionDay } from '../../data/contributions';
   import { animationsPaused, onAnimationsPaused } from '../../utils/animations';
+  import { afterPageTransition } from '../../utils/page-transition';
 
   gsap.registerPlugin(ScrollTrigger);
 
@@ -258,7 +259,10 @@ const last = weeks.at(-1)?.at(-1)?.date;
       updateCaption(root, weeks);
     };
 
-    if (saved && saved.at > Number(root.dataset.renderedAt)) show(saved.weeks);
-    live.then((weeks) => weeks && show(weeks));
+    // re-rendering the graph is heavy enough to stall a page transition, and it's below the fold, so it waits
+    afterPageTransition().then(() => {
+      if (saved && saved.at > Number(root.dataset.renderedAt)) show(saved.weeks);
+      live.then((weeks) => weeks && show(weeks));
+    });
   });
 </script>

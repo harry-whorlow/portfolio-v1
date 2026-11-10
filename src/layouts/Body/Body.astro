@@ -4,6 +4,10 @@ import { getImage } from 'astro:assets';
 // components
 import CustomCursor from '../../components/CustomCursor/CustomCursor.astro';
 import PostHog from '../../components/posthog.astro';
+import SegmentedNav from '../../components/SegmentedNav/index.astro';
+
+// lunar height maps for the page transition
+import transitionMaps from '../../three/data/transition-maps.json';
 
 // images
 import faviconSvgSrc from '../../images/favicon.svg';
@@ -61,6 +65,270 @@ const ogImageAlt = "I'm Harry, written above a contour-lined render of the moon.
     <meta name="twitter:image" content={ogImage} />
     <meta name="twitter:image:alt" content={ogImageAlt} />
     <PostHog />
+
+    <link rel="expect" href="#site-nav" blocking="render" />
+
+    <script is:inline define:vars={{ transitionMaps }}>
+      // The transition is a topographic map laid over the screen. A "water level" drains from the highest peak down
+      // to the lowest valley; contour lines ride just above it, so they flow downhill and spread out like the lines on
+      // the planets, and the new page clears in behind them wherever the land has surfaced.
+      const CELL = 6; // px between height samples
+      const DURATION = 1800; // ms, keep in step with the vt-hold animation below
+      const GAP = 0.04; // height between contour lines (the field runs 0 to 1)
+      const AHEAD = 2; // faint lines ahead of the front, hinting at the terrain still to come
+      const TRAIL = 7; // lines behind the front, fading out over the new page
+      const LAG = GAP * 1.5; // the new page surfaces this far behind the front line
+      const SOFT = 0.015; // softness of the clearing edge
+
+      // the terrain is one of a few small height maps cut from the lunar surface (scripts/build-transition-maps.mjs),
+      // dealt from a shuffled deck so each page change gets a different one until they have all been seen
+      const lunarMaps = transitionMaps.maps.map(({ heights }) => Uint8Array.from(atob(heights), (c) => c.charCodeAt(0)));
+
+      const nextMap = () => {
+        let deck = [];
+        try {
+          deck = JSON.parse(sessionStorage.getItem('vt-map-deck') || '[]');
+        } catch {}
+        if (!deck.length) {
+          deck = lunarMaps.map((_, i) => i);
+          for (let i = deck.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [deck[i], deck[j]] = [deck[j], deck[i]];
+          }
+        }
+        const index = deck.pop() % lunarMaps.length;
+        try {
+          sessionStorage.setItem('vt-map-deck', JSON.stringify(deck));
+        } catch {}
+        return lunarMaps[index];
+      };
+
+      // samples the map over the screen at the grid's points, scaled to cover it and randomly mirrored for variety.
+      // A cubic B-spline (as on the planets) curves the land smoothly between map cells, so the contours bend instead
+      // of kinking at every cell. The maps are histogram-equalised, so heights run evenly from 0 to 1.
+      const bspline = (f) => {
+        const f2 = f * f;
+        const f3 = f2 * f;
+        return [(1 - 3 * f + 3 * f2 - f3) / 6, (4 - 6 * f2 + 3 * f3) / 6, (1 + 3 * f + 3 * f2 - 3 * f3) / 6, f3 / 6];
+      };
+
+      const heightField = (cols, rows, width, height) => {
+        const map = nextMap();
+        const { cols: mapCols, rows: mapRows } = transitionMaps;
+        const scale = Math.max(width / mapCols, height / mapRows); // px per map cell
+        const offsetX = (width - mapCols * scale) / 2;
+        const offsetY = (height - mapRows * scale) / 2;
+        const flipX = Math.random() < 0.5;
+        const flipY = Math.random() < 0.5;
+
+        // the taps (clamped to the map's edge) and weights along each axis, worked out once per column and row
+        const axis = (count, offset, size, flip) =>
+          Array.from({ length: count }, (_, n) => {
+            let g = ((n + 0.5) * CELL - offset) / scale - 0.5;
+            if (flip) g = size - 1 - g;
+            const base = Math.floor(g);
+            const taps = [0, 1, 2, 3].map((d) => Math.min(size - 1, Math.max(0, base - 1 + d)));
+            return { taps, weights: bspline(g - base) };
+          });
+        const xs = axis(cols, offsetX, mapCols, flipX);
+        const ys = axis(rows, offsetY, mapRows, flipY);
+
+        // the spline is separable: smooth each map row across the screen's columns first, then down the rows
+        const across = new Float32Array(mapRows * cols);
+        for (let r = 0; r < mapRows; r++) {
+          for (let i = 0; i < cols; i++) {
+            const { taps, weights } = xs[i];
+            const row = r * mapCols;
+            across[r * cols + i] =
+              weights[0] * map[row + taps[0]] +
+              weights[1] * map[row + taps[1]] +
+              weights[2] * map[row + taps[2]] +
+              weights[3] * map[row + taps[3]];
+          }
+        }
+
+        const field = new Float32Array(cols * rows);
+        let min = Infinity;
+        let max = -Infinity;
+        for (let j = 0; j < rows; j++) {
+          const { taps, weights } = ys[j];
+          const r0 = taps[0] * cols;
+          const r1 = taps[1] * cols;
+          const r2 = taps[2] * cols;
+          const r3 = taps[3] * cols;
+          for (let i = 0; i < cols; i++) {
+            const v =
+              weights[0] * across[r0 + i] +
+              weights[1] * across[r1 + i] +
+              weights[2] * across[r2 + i] +
+              weights[3] * across[r3 + i];
+            field[j * cols + i] = v;
+            if (v < min) min = v;
+            if (v > max) max = v;
+          }
+        }
+        // smoothing softens the very top and bottom, so stretch back out to the full 0 to 1
+        for (let k = 0; k < field.length; k++) field[k] = (field[k] - min) / (max - min);
+        return field;
+      };
+
+      // marching squares: which cell edges (0 top, 1 right, 2 bottom, 3 left) the line joins, by which corners are
+      // above the level (8 top left, 4 top right, 2 bottom right, 1 bottom left)
+      const SEGMENTS = [
+        [],
+        [3, 2],
+        [2, 1],
+        [3, 1],
+        [0, 1],
+        [0, 1, 3, 2],
+        [0, 2],
+        [3, 0],
+        [3, 0],
+        [0, 2],
+        [3, 0, 2, 1],
+        [0, 1],
+        [3, 1],
+        [2, 1],
+        [3, 2],
+        [],
+      ];
+
+      const traceLevel = (ctx, field, cols, rows, level) => {
+        const edge = [0, 0, 0, 0, 0, 0, 0, 0];
+        ctx.beginPath();
+        for (let j = 0; j < rows - 1; j++) {
+          for (let i = 0; i < cols - 1; i++) {
+            const a = field[j * cols + i];
+            const b = field[j * cols + i + 1];
+            const c = field[(j + 1) * cols + i + 1];
+            const d = field[(j + 1) * cols + i];
+            const segments = SEGMENTS[(a > level ? 8 : 0) | (b > level ? 4 : 0) | (c > level ? 2 : 0) | (d > level ? 1 : 0)];
+            if (!segments.length) continue;
+
+            const x = (i + 0.5) * CELL;
+            const y = (j + 0.5) * CELL;
+            edge[0] = x + (CELL * (level - a)) / (b - a);
+            edge[1] = y;
+            edge[2] = x + CELL;
+            edge[3] = y + (CELL * (level - b)) / (c - b);
+            edge[4] = x + (CELL * (level - d)) / (c - d);
+            edge[5] = y + CELL;
+            edge[6] = x;
+            edge[7] = y + (CELL * (level - a)) / (d - a);
+            for (let s = 0; s < segments.length; s += 2) {
+              ctx.moveTo(edge[segments[s] * 2], edge[segments[s] * 2 + 1]);
+              ctx.lineTo(edge[segments[s + 1] * 2], edge[segments[s + 1] * 2 + 1]);
+            }
+          }
+        }
+        ctx.stroke();
+      };
+
+      // a gentle sine ease, so the water drains at a near steady pace rather than rushing through the middle
+      const ease = (t) => 0.5 - 0.5 * Math.cos(Math.PI * t);
+
+      // Resolves once this page has finished transitioning in (straight away when there is no transition). Heavy start-up
+      // work, like the moon, waits on it so it doesn't steal frames from the wave. See utils/page-transition.ts.
+      window.pageTransitionDone =
+        'onpagereveal' in window
+          ? new Promise((resolve) =>
+              addEventListener('pagereveal', (event) => resolve(event.viewTransition?.finished.catch(() => {})), {
+                once: true,
+              })
+            )
+          : Promise.resolve();
+
+      window.addEventListener('pagereveal', (event) => {
+        const transition = event.viewTransition;
+        if (!transition) return;
+        if (matchMedia('(prefers-reduced-motion: reduce)').matches) return transition.skipTransition();
+        window.pageTransitioned = true;
+
+        const width = innerWidth;
+        const height = innerHeight;
+
+        const cols = Math.ceil(width / CELL) + 1;
+        const rows = Math.ceil(height / CELL) + 1;
+        const field = heightField(cols, rows, width, height);
+
+        const root = document.documentElement.style;
+        // one mask pixel per height sample, stretched back over the screen (the browser smooths it as it scales)
+        root.setProperty('--vt-mask-size', `${cols * CELL}px ${rows * CELL}px`);
+
+        const mask = document.createElement('canvas');
+        mask.width = cols;
+        mask.height = rows;
+        const maskCtx = mask.getContext('2d');
+        const maskPixels = maskCtx.createImageData(cols, rows);
+
+        // the lines are drawn live into a layer of the new page, which the transition shows over everything
+        const dpr = Math.min(devicePixelRatio || 1, 2);
+        const layer = document.createElement('div');
+        layer.className = 'vt-contours';
+        layer.setAttribute('aria-hidden', 'true');
+        const lines = document.createElement('canvas');
+        lines.width = Math.round(width * dpr);
+        lines.height = Math.round(height * dpr);
+        layer.append(lines);
+        document.body.append(layer);
+        const ctx = lines.getContext('2d');
+        ctx.scale(dpr, dpr);
+        // white lines, inverted by the layer's difference blend so they read on the dark old page and the new one alike
+        ctx.strokeStyle = '#fff';
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        // the water level starts at the top of the highest peak and drains until the last trailing line has run off
+        // the lowest point, so the new page has fully surfaced well before the lines have finished spreading
+        const start = 1 + GAP * AHEAD;
+        const end = -GAP * (TRAIL + 1);
+
+        const draw = (t) => {
+          const level = start + (end - start) * ease(t);
+
+          const data = maskPixels.data;
+          for (let k = 0; k < field.length; k++) {
+            const shown = (field[k] - level - LAG) / SOFT + 0.5;
+            data[k * 4 + 3] = shown <= 0 ? 0 : shown >= 1 ? 255 : shown * 255;
+          }
+          maskCtx.putImageData(maskPixels, 0, 0);
+          root.setProperty('--vt-mask', `url(${mask.toDataURL()})`);
+
+          ctx.clearRect(0, 0, width, height);
+          for (let k = -AHEAD; k <= TRAIL; k++) {
+            const lineLevel = level + k * GAP;
+            if (lineLevel <= 0 || lineLevel >= 1) continue;
+            ctx.globalAlpha = k < 0 ? 0.25 / -k : 1 - k / (TRAIL + 1);
+            ctx.lineWidth = k === 0 ? 2 : 1.5;
+            traceLevel(ctx, field, cols, rows, lineLevel);
+          }
+        };
+
+        // the first frame goes in before the transition starts, so the new page begins fully hidden
+        draw(0);
+        let frame = 0;
+        let done = false;
+        transition.ready
+          .then(() => {
+            const began = performance.now();
+            const tick = (now) => {
+              if (done) return;
+              const t = Math.min(1, Math.max(0, now - began) / DURATION);
+              draw(t);
+              if (t < 1) frame = requestAnimationFrame(tick);
+            };
+            frame = requestAnimationFrame(tick);
+          })
+          .catch(() => {});
+
+        transition.finished.finally(() => {
+          done = true;
+          cancelAnimationFrame(frame);
+          layer.remove();
+          ['--vt-mask', '--vt-mask-size'].forEach((name) => root.removeProperty(name));
+        });
+      });
+    </script>
   </head>
 
   <body data-overlayscrollbars-initialize>
@@ -75,6 +343,7 @@ const ogImageAlt = "I'm Harry, written above a contour-lined render of the moon.
       </div>
     </main>
 
+    <SegmentedNav />
     <slot name="fixed" />
   </body>
 </html>
@@ -162,6 +431,98 @@ const ogImageAlt = "I'm Harry, written above a contour-lined render of the moon.
 
   .actionable {
     z-index: 50;
+  }
+
+  /* same-origin page loads animate with the View Transition API (choreographed by the pagereveal script in the head).
+     Browsers without it just navigate. */
+  @view-transition {
+    navigation: auto;
+  }
+
+  /* the grain is a screen overlay, not part of the page, so it stays full screen and still while the pages move */
+  #noise-overlay {
+    view-transition-name: noise;
+  }
+
+  ::view-transition-old(noise) {
+    display: none;
+  }
+
+  ::view-transition-new(noise) {
+    animation: none;
+  }
+
+  /* what shows around the outgoing page as it sinks back */
+  ::view-transition {
+    background-color: #000;
+  }
+
+  ::view-transition-group(*) {
+    animation-duration: 0.8s;
+    animation-timing-function: cubic-bezier(0.7, 0, 0.2, 1);
+  }
+
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    /* the default plus-lighter blend would brighten the overlap; this is a reveal, not a crossfade */
+    mix-blend-mode: normal;
+  }
+
+  /* the old page stays exactly where it is while the new one surfaces over it. Its hold animation changes nothing
+     visible, but its 1.8s sets how long the transition lasts, so keep it in step with DURATION in the pagereveal
+     script. */
+  ::view-transition-old(root) {
+    animation: 1.8s linear both vt-hold;
+  }
+
+  /* the new page surfaces wherever the land has come up above the water. The pagereveal script redraws the mask
+     from the height map every frame; it stays still so the clearing edge lines up with the contour lines. */
+  ::view-transition-new(root) {
+    mask-image: var(--vt-mask, none);
+    mask-size: var(--vt-mask-size, 100% 100%);
+    mask-position: 0 0;
+    mask-repeat: no-repeat;
+    animation: none;
+  }
+
+  /* the contour lines are a live canvas in the new page, drawn frame by frame, so they need no animation of their own */
+  ::view-transition-new(vt-contours) {
+    animation: none;
+  }
+
+  /* black and white: the white lines invert whatever is under them, the same trick as the scrollbar */
+  ::view-transition-group(vt-contours) {
+    mix-blend-mode: difference;
+  }
+
+  .vt-contours {
+    position: fixed;
+    inset: 0;
+    /* over the page, but under the grain and the nav, so the thumb rides on top of the map */
+    z-index: 39;
+    pointer-events: none;
+    view-transition-name: vt-contours;
+  }
+
+  .vt-contours canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  @keyframes vt-hold {
+    from,
+    to {
+      opacity: 1;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    ::view-transition-group(*),
+    ::view-transition-old(*),
+    ::view-transition-new(*) {
+      animation: none !important;
+    }
   }
 
   .os-scrollbar.os-theme-difference {
