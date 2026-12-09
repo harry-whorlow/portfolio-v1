@@ -9,7 +9,7 @@
     "dev": "astro dev",
     "start": "astro dev",
     "build": "astro build",
-    "preview": "astro preview",
+    "preview": "netlify serve",
     "astro": "astro"
   },
   "dependencies": {
@@ -27,6 +27,7 @@
     "astro": "^7.3.6",
     "eslint": "^10.12.0",
     "eslint-plugin-astro": "^3.2.1",
+    "netlify-cli": "^27.17.0",
     "prettier": "^3.9.9",
     "prettier-plugin-astro": "^1.1.0",
     "tailwindcss": "^4.3.3",
