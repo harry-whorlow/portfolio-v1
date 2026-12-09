@@ -195,13 +195,14 @@ const progressColors = [RAMP[2], RAMP[4], RAMP[6]];
   <script>
     import gsap from 'gsap';
     import ScrollTrigger from 'gsap/ScrollTrigger';
+    import ScrollToPlugin from 'gsap/ScrollToPlugin';
 
     import { createMoon } from '../three/moon';
     import { onAnimationsPaused } from '../utils/animations';
     import { prefersReducedMotion } from '../utils/motion';
     import { afterPageTransition, pageTransitioned } from '../utils/page-transition';
 
-    gsap.registerPlugin(ScrollTrigger);
+    gsap.registerPlugin(ScrollTrigger, ScrollToPlugin);
 
     document.addEventListener('DOMContentLoaded', () => {
       // Building the moon (heightmap decode, geometry, shader compile, render loop) blocks the main thread for long
@@ -276,6 +277,31 @@ const progressColors = [RAMP[2], RAMP[4], RAMP[6]];
             scrub: true,
           },
         });
+
+      // a shared link like `/?=sign-me` (or `/?sign-me`) jumps straight to the "Leave Your Mark" section
+      const params = [...new URLSearchParams(location.search)];
+      if (params.some(([key, value]) => key === 'sign-me' || value === 'sign-me')) {
+        // stop the browser restoring a previous scroll position over the jump
+        history.scrollRestoration = 'manual';
+        const target = document.querySelector<HTMLElement>('#qualifications');
+        // the pins add their spacing as ScrollTrigger refreshes, which it does on load, so the
+        // section's offset is only final after that
+        const jump = () =>
+          requestAnimationFrame(() => {
+            if (!target) return;
+            ScrollTrigger.refresh();
+            const top = target.getBoundingClientRect().top + window.scrollY;
+            if (prefersReducedMotion()) return window.scrollTo({ top, behavior: 'instant' });
+            // glides down through the pinned sections so their scrubbed animations play on the way;
+            // autoKill hands control back if the visitor scrolls themselves mid-way
+            gsap.to(window, { scrollTo: { y: top, autoKill: true }, duration: 2.5, ease: 'power2.inOut' });
+          });
+        const afterLoad = () =>
+          document.readyState === 'complete'
+            ? Promise.resolve()
+            : new Promise((resolve) => addEventListener('load', resolve, { once: true }));
+        afterPageTransition().then(afterLoad).then(jump);
+      }
     });
   </script>
 </Body>
