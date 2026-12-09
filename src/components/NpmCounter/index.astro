@@ -1,0 +1,131 @@
+---
+import { getNpmDownloads } from '../../data/npm-downloads';
+
+const { total, packages } = await getNpmDownloads();
+const formatted = new Intl.NumberFormat('en-GB').format(total);
+---
+
+<figure class="npm-counter mt-16" data-npm-counter data-total={total} hidden={!total}>
+  <p class="npm-total text-[18vw] leading-none font-bold md:text-[8rem]" aria-hidden="true" data-odometer>
+    {formatted}
+  </p>
+  <figcaption class="mt-2 text-sm md:text-base">
+    weekly npm downloads across <span data-packages>{packages}</span> packages
+    <span class="sr-only" data-summary>
+      : {formatted} downloads last week
+    </span>
+  </figcaption>
+</figure>
+
+<style>
+  .npm-total {
+    display: flex;
+    font-family: 'Alliance Neue', sans-serif;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .npm-total :global(.odometer-column) {
+    display: inline-block;
+    height: 1em;
+    overflow: hidden;
+  }
+
+  .npm-total :global(.odometer-strip) {
+    display: block;
+    line-height: 1em;
+    white-space: pre;
+    will-change: transform;
+  }
+</style>
+
+<script>
+  import gsap from 'gsap';
+  import ScrollTrigger from 'gsap/ScrollTrigger';
+
+  import { createOdometer } from './odometer';
+  import { animationsPaused } from '../../utils/animations';
+  import { afterPageTransition } from '../../utils/page-transition';
+
+  gsap.registerPlugin(ScrollTrigger);
+
+  interface Downloads {
+    total: number;
+    packages: number;
+  }
+
+  const ENDPOINT = '/api/npm-downloads.json';
+
+  const format = new Intl.NumberFormat('en-GB');
+
+  // After the entrance roll the counter keeps climbing at the average rate implied by the weekly figure, so it reads
+  // as live without polling npm. Ticks are irregular so it feels like downloads arriving rather than a clock.
+  const WEEK_SECONDS = 7 * 24 * 60 * 60;
+  const TICK_MS: [number, number] = [700, 2200];
+  const TICK_ROLL = 0.6;
+
+  // The HTML holds the figure from deploy time, so the live one is fetched on every load. The response is tiny and
+  // CDN-cached, and it lands long before anyone scrolls down to the counter.
+  const live: Promise<Downloads | null> = fetch(ENDPOINT)
+    .then((response) => (response.ok ? response.json() : null))
+    .catch(() => null);
+
+  document.querySelectorAll<HTMLElement>('[data-npm-counter]').forEach((root) => {
+    const odometer = createOdometer(root.querySelector<HTMLElement>('[data-odometer]')!);
+    let total = Number(root.dataset.total);
+    let entered = animationsPaused();
+
+    // the counter sits below the fold, so dropping it to zero ahead of the roll is never seen
+    if (!entered) odometer.reset();
+
+    // the simulated count is `total` plus whatever the average rate has added since `since`
+    let since = 0;
+    let shown = total;
+    const tick = () => {
+      if (!animationsPaused() && !document.hidden) {
+        const next = Math.floor(total + (total / WEEK_SECONDS) * ((performance.now() - since) / 1000));
+        if (next > shown) {
+          shown = next;
+          odometer.roll(next, { duration: TICK_ROLL });
+        }
+      }
+      setTimeout(tick, gsap.utils.random(...TICK_MS));
+    };
+    let climbing = false;
+    // (re)bases the climb on the current total; called whenever a roll to a real figure lands
+    const climb = () => {
+      since = performance.now();
+      shown = total;
+      if (climbing) return;
+      climbing = true;
+      setTimeout(tick, gsap.utils.random(...TICK_MS));
+    };
+
+    const show = ({ total: next, packages }: Downloads) => {
+      if (!next || next === total) return;
+      total = next;
+      root.dataset.total = String(next);
+      root.hidden = false;
+      root.querySelector('[data-packages]')!.textContent = String(packages);
+      root.querySelector('[data-summary]')!.textContent = `: ${format.format(next)} downloads last week`;
+      if (entered) odometer.roll(next).then(climb);
+      else {
+        odometer.roll(next);
+        odometer.reset();
+      }
+    };
+
+    afterPageTransition().then(() => {
+      ScrollTrigger.create({
+        trigger: root,
+        start: 'top 85%',
+        once: true,
+        onEnter: () => {
+          entered = true;
+          odometer.roll(total, { spin: true }).then(climb);
+        },
+      });
+
+      live.then((downloads) => downloads && show(downloads));
+    });
+  });
+</script>

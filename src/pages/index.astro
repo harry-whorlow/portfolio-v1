@@ -9,6 +9,7 @@ import OpenSourceTitle from '../components/OpenSourceTitle/index.astro';
 import Boids from '../components/Boids/index.astro';
 import AnimationToggle from '../components/AnimationToggle/index.astro';
 import ContributionGraph from '../components/ContributionGraph/index.astro';
+import NpmCounter from '../components/NpmCounter/index.astro';
 import Earth from '../components/Earth/index.astro';
 
 import { RAMP } from '../three/palette';
@@ -61,7 +62,7 @@ const progressColors = [RAMP[2], RAMP[4], RAMP[6]];
               class="theme-link underline">
               Corbin Crutchley<span class="sr-only"> (opens in a new tab)</span>
             </a>{' '}
-            messaged me to check my email. There, with an almost holy glow, was the subject line:{' '}
+            messaged me to check my email. There, shining in my inbox, was the subject line:{' '}
             <mark class="os-highlight px-1 text-black" style={`--highlight-color: ${RAMP[2]}`}>
               @crutchcorn has invited you to join the @TanStack organization
             </mark>
@@ -77,6 +78,8 @@ const progressColors = [RAMP[2], RAMP[4], RAMP[6]];
           </p>
 
           <ContributionGraph />
+
+          <NpmCounter />
         </div>
       </section>
 
