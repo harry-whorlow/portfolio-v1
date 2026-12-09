@@ -42,6 +42,11 @@ const ogImageAlt = "I'm Harry, written above a contour-lined render of the moon.
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <style is:inline>
+      @view-transition {
+        navigation: auto;
+      }
+    </style>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="generator" content={Astro.generator} />
     <link rel="preload" href={allianceBold} as="font" type="font/woff2" crossorigin />
@@ -408,7 +413,7 @@ const ogImageAlt = "I'm Harry, written above a contour-lined render of the moon.
   }
 
   html {
-    background-color: #fff;
+    background-color: #000;
   }
 
   main {
@@ -435,12 +440,6 @@ const ogImageAlt = "I'm Harry, written above a contour-lined render of the moon.
 
   .actionable {
     z-index: 50;
-  }
-
-  /* same-origin page loads animate with the View Transition API (choreographed by the pagereveal script in the head).
-     Browsers without it just navigate. */
-  @view-transition {
-    navigation: auto;
   }
 
   /* the grain is a screen overlay, not part of the page, so it stays full screen and still while the pages move */

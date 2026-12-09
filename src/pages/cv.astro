@@ -35,6 +35,11 @@ import Actionable from '../components/Actionable/index.astro';
   </div>
 
   <style>
+    /* the layout's backdrop is black; this page is set dark on light */
+    :global(html) {
+      background-color: #fff;
+    }
+
     #overlay-base {
       background-color: var(--grey-light-main);
     }
