@@ -13,6 +13,11 @@ import transitionMaps from '../../three/data/transition-maps.json';
 import faviconSvgSrc from '../../images/favicon.svg';
 import noiseGif from '../../images/noise.gif';
 
+// the fonts the first screen is set in, preloaded so text doesn't wait on the stylesheet to discover them. These
+// resolve to the same hashed files the stylesheet uses, so nothing downloads twice.
+import allianceBold from '../../fonts/Alliance/alliance-neue-bold.woff2?url';
+import ingramRegular from '../../fonts/Ingram/ingram-mono-regular.woff2?url';
+
 // styles
 import '../../../styles/global.css';
 
@@ -39,6 +44,8 @@ const ogImageAlt = "I'm Harry, written above a contour-lined render of the moon.
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="generator" content={Astro.generator} />
+    <link rel="preload" href={allianceBold} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={ingramRegular} as="font" type="font/woff2" crossorigin />
     <link rel="icon" type="image/svg+xml" sizes="any" href={faviconSvg.src} />
 
     <title>{title}</title>
@@ -82,7 +89,9 @@ const ogImageAlt = "I'm Harry, written above a contour-lined render of the moon.
 
       // the terrain is one of a few small height maps cut from the lunar surface (scripts/build-transition-maps.mjs),
       // dealt from a shuffled deck so each page change gets a different one until they have all been seen
-      const lunarMaps = transitionMaps.maps.map(({ heights }) => Uint8Array.from(atob(heights), (c) => c.charCodeAt(0)));
+      const lunarMaps = transitionMaps.maps.map(({ heights }) =>
+        Uint8Array.from(atob(heights), (c) => c.charCodeAt(0))
+      );
 
       const nextMap = () => {
         let deck = [];
@@ -202,7 +211,8 @@ const ogImageAlt = "I'm Harry, written above a contour-lined render of the moon.
             const b = field[j * cols + i + 1];
             const c = field[(j + 1) * cols + i + 1];
             const d = field[(j + 1) * cols + i];
-            const segments = SEGMENTS[(a > level ? 8 : 0) | (b > level ? 4 : 0) | (c > level ? 2 : 0) | (d > level ? 1 : 0)];
+            const segments =
+              SEGMENTS[(a > level ? 8 : 0) | (b > level ? 4 : 0) | (c > level ? 2 : 0) | (d > level ? 1 : 0)];
             if (!segments.length) continue;
 
             const x = (i + 0.5) * CELL;
@@ -331,7 +341,7 @@ const ogImageAlt = "I'm Harry, written above a contour-lined render of the moon.
     </script>
   </head>
 
-  <body data-overlayscrollbars-initialize>
+  <body>
     <CustomCursor />
     <div id="noise-overlay" aria-hidden="true" style={`background-image: url('${noiseGif.src}')`}></div>
 
@@ -353,23 +363,17 @@ const ogImageAlt = "I'm Harry, written above a contour-lined render of the moon.
   import ScrollTrigger from 'gsap/ScrollTrigger';
   import ScrollSmoother from 'gsap/ScrollSmoother';
 
-  import 'overlayscrollbars/overlayscrollbars.css';
-  import { OverlayScrollbars } from 'overlayscrollbars';
-
   import { prefersReducedMotion } from '../../utils/motion';
+  import { createPageScrollbar } from '../../utils/page-scrollbar';
 
-  OverlayScrollbars(document.body, {
-    scrollbars: {
-      theme: 'os-theme-difference',
-    },
-  });
+  createPageScrollbar();
 
   gsap.registerPlugin(ScrollTrigger, ScrollSmoother);
 
   // smoothing keeps the page drifting after the user stops scrolling, so reduced motion gets native scroll
+  // Scrolling itself stays native (no ScrollTrigger.normalizeScroll): with it, GSAP drives wheel and touch scrolling
+  // in JS on the main thread, so any long task froze the page mid-scroll.
   if (!prefersReducedMotion()) {
-    ScrollTrigger.normalizeScroll(true);
-
     ScrollSmoother.create({
       wrapper: '#smooth-wrapper',
       content: '#smooth-content',
@@ -525,15 +529,49 @@ const ogImageAlt = "I'm Harry, written above a contour-lined render of the moon.
     }
   }
 
-  .os-scrollbar.os-theme-difference {
-    --os-size: 10px;
-    --os-padding-perpendicular: 2px;
-    --os-padding-axis: 2px;
-    --os-handle-border-radius: 10px;
-    --os-handle-bg: #fff;
-    --os-handle-bg-hover: #fff;
-    --os-handle-bg-active: #fff;
+  /* the native scrollbar can't blend with the page, so it's hidden for the one in utils/page-scrollbar.ts. Only with
+     scripting on, so the page keeps a scrollbar if the script never runs. */
+  @media (scripting: enabled) {
+    html {
+      scrollbar-width: none;
+    }
 
+    html::-webkit-scrollbar {
+      display: none;
+    }
+  }
+
+  /* 10px wide with 2px padding: a 6px white handle that inverts whatever it floats over */
+  .page-scrollbar {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 10px;
+    padding: 2px;
+    z-index: 99999;
     mix-blend-mode: difference;
+    pointer-events: none;
+  }
+
+  .page-scrollbar[hidden] {
+    display: none;
+  }
+
+  .page-scrollbar-handle {
+    position: relative;
+    width: 100%;
+    border-radius: 10px;
+    background-color: #fff;
+    pointer-events: auto;
+    touch-action: none;
+    will-change: transform;
+  }
+
+  /* a wider grab area than the 6px handle, as OverlayScrollbars had */
+  .page-scrollbar-handle::before {
+    content: '';
+    position: absolute;
+    inset: 0 -4px;
   }
 </style>

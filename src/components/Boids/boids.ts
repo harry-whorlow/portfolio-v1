@@ -59,13 +59,10 @@ const GROUP_RADIUS = 30;
 const GROUP_HEADING_JITTER = 0.6;
 
 const WARM_UP = 300;
+// a little longer than the .boids fade-out, after which the hidden flock stops being drawn or moved at all
+const HIDE_FADE_MS = 700;
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
-
-const limit = (x: number, y: number, max: number): [number, number] => {
-  const len = Math.hypot(x, y);
-  return len > max ? [(x / len) * max, (y / len) * max] : [x, y];
-};
 
 export const createBoids = (canvas: HTMLCanvasElement, options: BoidsOptions): BoidsController => {
   const ctx = canvas.getContext('2d')!;
@@ -89,6 +86,30 @@ export const createBoids = (canvas: HTMLCanvasElement, options: BoidsOptions): B
   let dirty = true;
   let frame = 0;
   let last = 0;
+  let hiddenAt = 0;
+  // the host's place on screen, read once a frame in place() and reused by step()
+  let hostLeft = 0;
+  let hostTop = 0;
+
+  // the steering force towards (x, y) for the boid moving at (vx, vy), written to steerX and steerY rather than
+  // returned, so the hundreds of boids don't allocate a pair of numbers each, every frame
+  let steerX = 0;
+  let steerY = 0;
+  const steer = (x: number, y: number, vx: number, vy: number) => {
+    const len = Math.hypot(x, y);
+    if (len === 0) {
+      steerX = 0;
+      steerY = 0;
+      return;
+    }
+    steerX = (x / len) * MAX_SPEED - vx;
+    steerY = (y / len) * MAX_SPEED - vy;
+    const force = Math.hypot(steerX, steerY);
+    if (force > MAX_FORCE) {
+      steerX = (steerX / force) * MAX_FORCE;
+      steerY = (steerY / force) * MAX_FORCE;
+    }
+  };
 
   // a small preformed flock: one colour, bunched around a point and roughly heading the same way
   const spawnGroup = (): Boid[] => {
@@ -136,8 +157,13 @@ export const createBoids = (canvas: HTMLCanvasElement, options: BoidsOptions): B
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     viewHeight = window.innerHeight;
     follow.forEach((element) => (element.style.height = `${viewHeight}px`));
-    canvas.width = Math.round(width * dpr);
-    canvas.height = Math.round(viewHeight * dpr);
+    // setting a canvas's size clears and reallocates it, even to the same size, so only when it changes
+    const canvasWidth = Math.round(width * dpr);
+    const canvasHeight = Math.round(viewHeight * dpr);
+    if (canvas.width !== canvasWidth || canvas.height !== canvasHeight) {
+      canvas.width = canvasWidth;
+      canvas.height = canvasHeight;
+    }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     dirty = true;
   };
@@ -152,9 +178,8 @@ export const createBoids = (canvas: HTMLCanvasElement, options: BoidsOptions): B
     let px = 0;
     let py = 0;
     if (pointer) {
-      const rect = host.getBoundingClientRect();
-      px = pointer.clientX - rect.left;
-      py = pointer.clientY - rect.top;
+      px = pointer.clientX - hostLeft;
+      py = pointer.clientY - hostTop;
     }
 
     for (const boid of boids) {
@@ -194,25 +219,21 @@ export const createBoids = (canvas: HTMLCanvasElement, options: BoidsOptions): B
         }
       }
 
-      const steer = (x: number, y: number) => {
-        const len = Math.hypot(x, y);
-        if (len === 0) return [0, 0];
-        return limit((x / len) * MAX_SPEED - boid.vx, (y / len) * MAX_SPEED - boid.vy, MAX_FORCE);
-      };
-
       let ax = 0;
       let ay = 0;
 
       if (mates > 0) {
-        const [alX, alY] = steer(alignX, alignY);
-        const [coX, coY] = steer(cohereX / mates - boid.x, cohereY / mates - boid.y);
-        ax += alX * ALIGN + coX * COHERE;
-        ay += alY * ALIGN + coY * COHERE;
+        steer(alignX, alignY, boid.vx, boid.vy);
+        ax += steerX * ALIGN;
+        ay += steerY * ALIGN;
+        steer(cohereX / mates - boid.x, cohereY / mates - boid.y, boid.vx, boid.vy);
+        ax += steerX * COHERE;
+        ay += steerY * COHERE;
       }
 
-      const [seX, seY] = steer(separateX, separateY);
-      ax += seX * SEPARATE;
-      ay += seY * SEPARATE;
+      steer(separateX, separateY, boid.vx, boid.vy);
+      ax += steerX * SEPARATE;
+      ay += steerY * SEPARATE;
 
       if (boid.y < EDGE) ay += (1 - boid.y / EDGE) * TURN;
       else if (boid.y > height - EDGE) ay -= (1 - (height - boid.y) / EDGE) * TURN;
@@ -280,7 +301,10 @@ export const createBoids = (canvas: HTMLCanvasElement, options: BoidsOptions): B
   };
 
   const place = () => {
-    const next = clamp(-host.getBoundingClientRect().top, 0, Math.max(0, height - viewHeight));
+    const rect = host.getBoundingClientRect();
+    hostLeft = rect.left;
+    hostTop = rect.top;
+    const next = clamp(-rect.top, 0, Math.max(0, height - viewHeight));
     if (next === offset && !dirty) return false;
     offset = next;
     follow.forEach((element) => (element.style.transform = `translate3d(0, ${offset}px, 0)`));
@@ -288,6 +312,11 @@ export const createBoids = (canvas: HTMLCanvasElement, options: BoidsOptions): B
   };
 
   const tick = (now: number) => {
+    // once the hidden flock has faded out there's nothing to draw; show() starts the loop again
+    if (hidden && now - hiddenAt > HIDE_FADE_MS) {
+      frame = 0;
+      return;
+    }
     const dt = Math.min((now - last) / (1000 / 60), 3);
     last = now;
 
@@ -326,7 +355,22 @@ export const createBoids = (canvas: HTMLCanvasElement, options: BoidsOptions): B
 
   resizeWorld();
   resizeView();
-  if (paused) for (let i = 0; i < WARM_UP; i++) step(1);
+  // a paused flock starts already flocked: the warm-up runs in idle time, a few steps at a time, so it doesn't hold
+  // up the page while it loads
+  if (paused) {
+    let remaining = WARM_UP;
+    const idle = (work: (deadline: { timeRemaining(): number }) => void) =>
+      'requestIdleCallback' in window ? requestIdleCallback(work) : setTimeout(() => work({ timeRemaining: () => 8 }));
+    const warmUp = (deadline: { timeRemaining(): number }) => {
+      while (remaining > 0 && deadline.timeRemaining() > 1) {
+        step(1);
+        remaining--;
+      }
+      dirty = true;
+      if (remaining > 0) idle(warmUp);
+    };
+    idle(warmUp);
+  }
 
   resizeObserver.observe(host);
   visibilityObserver.observe(host);
@@ -339,8 +383,15 @@ export const createBoids = (canvas: HTMLCanvasElement, options: BoidsOptions): B
     play: () => (paused = false),
     pause: () => (paused = true),
     toggle: () => (paused = !paused),
-    hide: () => (hidden = true),
-    show: () => (hidden = false),
+    hide: () => {
+      if (!hidden) hiddenAt = performance.now();
+      hidden = true;
+    },
+    show: () => {
+      hidden = false;
+      dirty = true;
+      if (!frame) run();
+    },
     get paused() {
       return paused;
     },

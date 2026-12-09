@@ -3,7 +3,7 @@
   "cols": 2048,
   "rows": 1024,
   "vertexCount": 2100225,
-  "format": "int16le-rowdelta-split-gzip",
+  "format": "int16le-grad-zigzag-split-gzip",
   "unitsPerKm": 200,
   "radiusKm": 1737.4,
   "minKm": -8.625,

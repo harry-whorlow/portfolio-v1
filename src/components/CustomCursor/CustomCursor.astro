@@ -18,11 +18,10 @@ interface Props {}
 
     const mouse = document.getElementById('mouse');
     const trailer = document.getElementById('mouse-trailer');
-    const trailerRadius = trailer.offsetWidth / 2;
+    // half the sizes set in the styles below
     document.documentElement.classList.add('custom-cursor');
-    mouse.style.left = `${saved.x - mouse.offsetWidth / 2}px`;
-    mouse.style.top = `${saved.y - mouse.offsetHeight / 2}px`;
-    trailer.style.transform = `translate(${saved.tx - trailerRadius}px, ${saved.ty - trailerRadius}px)`;
+    mouse.style.transform = `translate(${saved.x - 7.5}px, ${saved.y - 7.5}px)`;
+    trailer.style.transform = `translate(${saved.tx - 5}px, ${saved.ty - 5}px)`;
     mouse.style.opacity = '1';
     trailer.style.opacity = '1';
   })();
@@ -36,8 +35,6 @@ interface Props {}
 
     opacity: 0;
 
-    transition: transfrom 500ms ease;
-
     background-color: #fff;
     border-radius: 100%;
     mix-blend-mode: difference;
@@ -45,6 +42,7 @@ interface Props {}
     pointer-events: none;
   }
 
+  /* keep in step with MOUSE_RADIUS and TRAILER_RADIUS in the scripts */
   #mouse {
     height: 15px;
     width: 15px;
@@ -123,11 +121,16 @@ interface Props {}
   const MAGNET_SPRING = { stiffness: 160, damping: 12 };
   const COLLISION_BOUNCE = 0.4;
   const MAX_STRETCH = 0.35;
+  // half of #mouse and #mouse-trailer's sizes, as constants so nothing has to measure them while the cursor moves
+  const MOUSE_RADIUS = 7.5;
+  const TRAILER_RADIUS = 5;
 
   // all positions are element centres
   const pointer = { x: 0, y: 0 };
   const trailer = { x: 0, y: 0, vx: 0, vy: 0 };
   let magnetTarget: { x: number; y: number } | null = null;
+  // set by mousemove, so the next frame looks up what's under the pointer (once a frame, however often it moves)
+  let pointerMoved = false;
   let initialised = false;
   let rafId: number | null = null;
   let lastTime = 0;
@@ -185,8 +188,19 @@ interface Props {}
     const dt = Math.min((time - lastTime) / 1000, 1 / 30);
     lastTime = time;
 
-    const trailerRadius = mouseTrailer.offsetWidth / 2;
-    const restDistance = mouse.offsetWidth / 2 + trailerRadius;
+    // reads first, before this frame writes anything, so they never force the browser to redo layout
+    if (pointerMoved) {
+      pointerMoved = false;
+      const underMouse = document.elementFromPoint(pointer.x, pointer.y);
+      const actionableTarget = underMouse ? underMouse.closest('.actionable') : null;
+      magnetTarget = actionableTarget ? getMagnetTarget(actionableTarget) : null;
+    }
+
+    // transform moves the dot without touching layout, unlike left and top
+    mouse.style.transform = `translate(${pointer.x - MOUSE_RADIUS}px, ${pointer.y - MOUSE_RADIUS}px)`;
+
+    const trailerRadius = TRAILER_RADIUS;
+    const restDistance = MOUSE_RADIUS + trailerRadius;
 
     let dx = trailer.x - pointer.x;
     let dy = trailer.y - pointer.y;
@@ -261,7 +275,10 @@ interface Props {}
     const save = () => {
       if (!hasBeenCalled) return;
       try {
-        sessionStorage.setItem(CURSOR_KEY, JSON.stringify({ x: pointer.x, y: pointer.y, tx: trailer.x, ty: trailer.y }));
+        sessionStorage.setItem(
+          CURSOR_KEY,
+          JSON.stringify({ x: pointer.x, y: pointer.y, tx: trailer.x, ty: trailer.y })
+        );
       } catch {}
     };
     addEventListener('pageswap', save);
@@ -283,25 +300,17 @@ interface Props {}
           hasBeenCalled = true;
         }
 
-        // position mouse cross
-        const mouseX = e.clientX - mouse.offsetWidth / 2;
-        const mouseY = e.clientY - mouse.offsetHeight / 2;
-        mouse.style.left = `${mouseX}px`;
-        mouse.style.top = `${mouseY}px`;
-
+        // only records the pointer: the dot, the trailer and the magnet are all updated once a frame in tick()
         pointer.x = e.clientX;
         pointer.y = e.clientY;
+        pointerMoved = true;
 
         // start the trailer resting just below the mouse
         if (!initialised) {
           trailer.x = pointer.x;
-          trailer.y = pointer.y + mouse.offsetWidth / 2 + mouseTrailer.offsetWidth / 2;
+          trailer.y = pointer.y + MOUSE_RADIUS + TRAILER_RADIUS;
           initialised = true;
         }
-
-        const underMouse = document.elementFromPoint(e.clientX, e.clientY);
-        const actionableTarget = underMouse ? underMouse.closest('.actionable') : null;
-        magnetTarget = actionableTarget ? getMagnetTarget(actionableTarget) : null;
 
         startLoop();
       },

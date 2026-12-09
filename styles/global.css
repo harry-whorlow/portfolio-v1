@@ -1,7 +1,7 @@
 @import 'tailwindcss';
 
-@import '../public/fonts/Alliance/alliance-neue.css';
-@import '../public/fonts/Ingram/ingram-mono.css';
+@import '../src/fonts/Alliance/alliance-neue.css';
+@import '../src/fonts/Ingram/ingram-mono.css';
 
 /* Elevation colors (text-low, text-mid, text-high) come from RAMP in src/three/palette.ts */
 @plugin './palette.ts';
@@ -26,7 +26,3 @@ div {
   font-family: 'Ingram Mono', monospace;
 }
 
-.os-scrollbar {
-  --os-handle-bg: #c0c0c0;
-  --os-handle-bg-hover: #c0c0c0;
-}

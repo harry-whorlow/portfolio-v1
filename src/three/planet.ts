@@ -1,15 +1,14 @@
 import * as THREE from 'three';
+import {
+  buildHeightmap,
+  type BuiltHeightmap,
+  type HeightMeta,
+  type HeightmapRequest,
+  type MeshSize,
+} from './heightmap';
 import { createTopoMaterial } from './topo-material';
 
-export interface HeightMeta {
-  file: string;
-  cols: number;
-  rows: number;
-  unitsPerKm: number;
-  radiusKm: number;
-  minKm: number;
-  maxKm: number;
-}
+export type { HeightMeta };
 
 type Vec3 = [number, number, number];
 type Quat = [number, number, number, number];
@@ -24,7 +23,7 @@ export interface SceneState {
 }
 
 export interface PlanetBody {
-  /** Also the query param that forces a quality, e.g. `?mars=full` or `?moon=lite`. */
+  /** Also the query param that forces a quality, e.g. `?moon=full` or `?moon=lite`. */
   name: string;
   exaggeration: number;
   contourIntervalKm: number;
@@ -35,6 +34,9 @@ export interface PlanetBody {
 
 const UPGRADE_MIN_MBPS = 25;
 const THROUGHPUT_KEY = 'planet:mbps';
+// Drawing-buffer width (device px) below which the full heightmap isn't worth fetching. The camera sits close to the
+// surface, so even at 1024px a lite texel still spans several pixels; only the smallest canvases skip it.
+const UPGRADE_MIN_PIXELS = 1024;
 
 const MESH = { cols: 1024, rows: 512 };
 // a quarter of the triangles for phones; the contours come from the height texture, so only the silhouette coarsens
@@ -98,83 +100,74 @@ function shouldUpgrade(mbps: number, cached: boolean, qualityOverride: string | 
   return mbps >= UPGRADE_MIN_MBPS;
 }
 
-export function decodeHeights(compressed: Uint8Array<ArrayBuffer>, meta: HeightMeta) {
-  return decompress(compressed).then((bytes) => unpackHeights(bytes, meta));
-}
+// One worker decodes every heightmap and builds its mesh, so the page stays responsive while it works. Requests are
+// matched to replies by id. If workers aren't available the same code runs here instead.
+let worker: Worker | null | undefined;
+let nextId = 0;
+const pending = new Map<number, { resolve: (built: BuiltHeightmap) => void; reject: (error: Error) => void }>();
 
-async function decompress(bytes: Uint8Array<ArrayBuffer>) {
-  if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
-    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
-    bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+const getWorker = () => {
+  if (worker !== undefined) return worker;
+  try {
+    worker = new Worker(new URL('./height-worker.ts', import.meta.url), { type: 'module' });
+    worker.onmessage = ({ data }: MessageEvent<{ id: number; built?: BuiltHeightmap; error?: string }>) => {
+      const request = pending.get(data.id);
+      pending.delete(data.id);
+      if (data.built) request?.resolve(data.built);
+      else request?.reject(new Error(data.error));
+    };
+  } catch {
+    worker = null;
   }
-  return bytes;
-}
+  return worker;
+};
 
-function unpackHeights(bytes: Uint8Array, meta: HeightMeta) {
-  const count = bytes.length / 2;
-  const stride = meta.cols + 1;
-  const heights = new Int16Array(count);
-  for (let row = 0; row < count; row += stride) {
-    let prev = 0;
-    for (let i = row; i < row + stride; i++) {
-      heights[i] = prev + (bytes[i] | (bytes[count + i] << 8)); // Int16Array wraps the uint16 delta
-      prev = heights[i];
-    }
-  }
-  return heights;
-}
+const buildOffThread = (request: HeightmapRequest) => {
+  const target = getWorker();
+  if (!target) return buildHeightmap(request);
+  return new Promise<BuiltHeightmap>((resolve, reject) => {
+    const id = nextId++;
+    pending.set(id, { resolve, reject });
+    // the compressed bytes are handed over rather than copied
+    target.postMessage({ id, request }, [request.bytes.buffer]);
+  });
+};
 
-export function createPlanetGeometry(
-  heights: Int16Array,
+/** Decodes a compressed heightmap in the worker and wraps the result as a mesh and height texture. */
+export async function loadHeightmap(
+  bytes: Uint8Array<ArrayBuffer>,
   meta: HeightMeta,
   exaggeration: number,
-  { cols, rows }: typeof MESH
+  mesh: MeshSize
 ) {
-  const heightsKm = new Float32Array(meta.cols * (meta.rows + 1));
-  for (let r = 0; r <= meta.rows; r++) {
-    for (let c = 0; c < meta.cols; c++) {
-      heightsKm[r * meta.cols + c] = heights[r * (meta.cols + 1) + c] / meta.unitsPerKm;
-    }
-  }
-  const heightTexture = new THREE.DataTexture(heightsKm, meta.cols, meta.rows + 1, THREE.RedFormat, THREE.FloatType);
+  const built = await buildOffThread({ bytes, meta, exaggeration, mesh });
+
+  // Half floats are filterable, which lets the shader read its smooth height in 4 filtered taps instead of 16. The
+  // map wraps around the planet left to right, and stops at the poles.
+  const heightTexture = new THREE.DataTexture(
+    built.heights,
+    built.width,
+    built.height,
+    THREE.RedFormat,
+    THREE.HalfFloatType
+  );
+  heightTexture.magFilter = THREE.LinearFilter;
+  // Built in the worker: GPUs can't be relied on to generate mips for half floats themselves. Anisotropic filtering
+  // keeps the edge-on limb from blurring more than it needs to.
+  heightTexture.mipmaps = built.mipmaps;
+  heightTexture.generateMipmaps = false;
+  heightTexture.minFilter = THREE.LinearMipmapLinearFilter;
+  heightTexture.anisotropy = 4;
+  heightTexture.wrapS = THREE.RepeatWrapping;
+  heightTexture.wrapT = THREE.ClampToEdgeWrapping;
   heightTexture.needsUpdate = true;
 
-  const count = (cols + 1) * (rows + 1);
-  const position = new Float32Array(count * 3);
-  const gridUv = new Float32Array(count * 2);
-
-  for (let r = 0; r <= rows; r++) {
-    const lat = THREE.MathUtils.degToRad(90 - (r / rows) * 180);
-    const dataRow = Math.round((r / rows) * meta.rows);
-    for (let c = 0; c <= cols; c++) {
-      const lon = THREE.MathUtils.degToRad(-180 + (c / cols) * 360);
-      const dataCol = Math.round((c / cols) * meta.cols) % meta.cols;
-      const i = r * (cols + 1) + c;
-      const scale = 1 + (heightsKm[dataRow * meta.cols + dataCol] / meta.radiusKm) * exaggeration;
-      position[i * 3] = Math.cos(lat) * Math.sin(lon) * scale;
-      position[i * 3 + 1] = Math.sin(lat) * scale;
-      position[i * 3 + 2] = Math.cos(lat) * Math.cos(lon) * scale;
-      gridUv[i * 2] = c / cols;
-      gridUv[i * 2 + 1] = r / rows;
-    }
-  }
-
-  const indices: number[] = [];
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const a = r * (cols + 1) + c;
-      const b = a + cols + 1;
-      if (r > 0) indices.push(a, b, a + 1);
-      if (r < rows - 1) indices.push(b, b + 1, a + 1);
-    }
-  }
-
   const geometry = new THREE.BufferGeometry();
-  geometry.setIndex(indices);
-  const positionAttribute = new THREE.BufferAttribute(position, 3);
+  geometry.setIndex(new THREE.BufferAttribute(built.index, 1));
+  const positionAttribute = new THREE.BufferAttribute(built.position, 3);
   geometry.setAttribute('position', positionAttribute);
   geometry.setAttribute('nextPosition', positionAttribute);
-  geometry.setAttribute('gridUv', new THREE.BufferAttribute(gridUv, 2));
+  geometry.setAttribute('gridUv', new THREE.BufferAttribute(built.gridUv, 2));
   return { geometry, heightTexture };
 }
 
@@ -199,7 +192,11 @@ export function createPlanet(
   // reduce the pixel density if on mobile :(
   const coarsePointer = window.matchMedia('(pointer: coarse)').matches;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, coarsePointer ? 1.5 : 2));
+  // checking each shader for errors makes the main thread wait for the GPU to finish compiling it
+  renderer.debug.checkShaderErrors = import.meta.env.DEV;
   const gl = renderer.getContext();
+  // set whenever something changes the picture, so a paused, settled planet can skip drawing frames
+  let needsRender = true;
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(35, 1, 0.01, 100);
@@ -253,6 +250,7 @@ export function createPlanet(
     renderer.setSize(clientWidth, clientHeight, false);
     camera.aspect = clientWidth / clientHeight;
     camera.updateProjectionMatrix();
+    needsRender = true;
   };
   const observer = new ResizeObserver(resize);
   observer.observe(canvas);
@@ -345,6 +343,17 @@ export function createPlanet(
       if (upgrade.t >= 1) finishUpgrade();
     }
 
+    // paused with nothing moving: the last frame is still on the canvas, so there's nothing to draw
+    const settled =
+      paused &&
+      dragPointer === null &&
+      !upgrade &&
+      spin.lengthSq() < 1e-8 &&
+      camera.position.distanceToSquared(homePosition) < 1e-10 &&
+      camera.quaternion.angleTo(homeQuaternion) < 1e-5;
+    if (settled && !needsRender) return;
+    needsRender = false;
+
     if (scrollProgress >= 1) return;
     restPose.copy(camera.quaternion);
     camera.rotateX(scrollTilt());
@@ -359,6 +368,7 @@ export function createPlanet(
   let visible = false;
   const visibility = new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting;
+    needsRender = true;
     renderer.setAnimationLoop(visible ? frame : null);
   });
   visibility.observe(canvas);
@@ -369,17 +379,32 @@ export function createPlanet(
   let colorMap: THREE.Texture | undefined;
   let upgrade: { t: number; geometry: THREE.BufferGeometry; heightTexture: THREE.DataTexture } | undefined;
 
-  const showHeights = (heights: Int16Array, meta: HeightMeta) => {
-    const built = createPlanetGeometry(heights, meta, body.exaggeration, coarsePointer ? MOBILE_MESH : MESH);
+  // fetched bytes to a mesh, in the worker; null if the planet was disposed while it worked
+  const load = async (bytes: Uint8Array<ArrayBuffer>, meta: HeightMeta) => {
+    const built = await loadHeightmap(bytes, meta, body.exaggeration, coarsePointer ? MOBILE_MESH : MESH);
+    if (!disposed) return built;
+    built.geometry.dispose();
+    built.heightTexture.dispose();
+    return null;
+  };
+
+  const showHeights = async (built: Awaited<ReturnType<typeof loadHeightmap>>) => {
+    needsRender = true;
     if (!mesh) {
       heightTexture = built.heightTexture;
-      mesh = new THREE.Mesh(
+      const created = new THREE.Mesh(
         built.geometry,
         createTopoMaterial(heightTexture, fullMeta.minKm, fullMeta.maxKm, heatmap, body.contourIntervalKm)
       );
+      mesh = created;
       mesh.material.setMaterial(material);
       if (colorMap) mesh.material.setColorMap(colorMap);
-      planet.add(mesh);
+      // compile the shaders off the main thread where the browser can (KHR_parallel_shader_compile) before the mesh
+      // goes on screen, instead of stalling the first frame that draws it
+      await renderer.compileAsync(created, camera, scene).catch(() => {});
+      if (disposed) return;
+      planet.add(created);
+      needsRender = true;
       return;
     }
     // Same grid at both resolutions, so the new heights blend in on the existing mesh rather than
@@ -400,6 +425,7 @@ export function createPlanet(
     mesh.material.setNextHeightMap(heightTexture);
     mesh.material.setBlend(0);
     upgrade = undefined;
+    needsRender = true;
     // Detach the shared attribute first so disposing the old geometry doesn't free the new one's buffer.
     previous.geometry.deleteAttribute('nextPosition');
     previous.geometry.dispose();
@@ -417,6 +443,7 @@ export function createPlanet(
       texture.anisotropy = 4;
       colorMap = texture;
       mesh?.material.setColorMap(texture);
+      needsRender = true;
     });
   }
 
@@ -425,39 +452,55 @@ export function createPlanet(
 
   (async () => {
     if (qualityOverride === 'full') {
-      const full = await fetchBytes(fullUrl);
-      const heights = await decodeHeights(full.bytes, fullMeta);
-      if (!disposed) showHeights(heights, fullMeta);
+      const full = await load((await fetchBytes(fullUrl)).bytes, fullMeta);
+      if (full) await showHeights(full);
       markReady();
       return;
     }
     const lite = await fetchBytes(liteUrl);
     if (disposed) return;
-    showHeights(await decodeHeights(lite.bytes, liteMeta), liteMeta);
+    const liteBuilt = await load(lite.bytes, liteMeta);
+    if (!liteBuilt) return;
+    await showHeights(liteBuilt);
     markReady();
     if (disposed || !shouldUpgrade(lite.mbps, lite.cached, qualityOverride)) return;
+    // touch devices and tiny canvases keep the lite map (unless forced with ?moon=full): the 6.8 MB download and the
+    // 17 MB height texture cost more there than the extra detail is worth
+    if (qualityOverride !== 'full' && (coarsePointer || renderer.domElement.width < UPGRADE_MIN_PIXELS)) return;
+    // the upgrade is a big download and decode, so it waits until the page has settled
+    await new Promise((resolve) =>
+      'requestIdleCallback' in window ? requestIdleCallback(resolve, { timeout: 4000 }) : setTimeout(resolve, 1000)
+    );
+    if (disposed) return;
     const full = await fetchBytes(fullUrl);
     if (disposed) return;
-    const heights = await decodeHeights(full.bytes, fullMeta);
-    if (!disposed) showHeights(heights, fullMeta);
+    const fullBuilt = await load(full.bytes, fullMeta);
+    if (fullBuilt) showHeights(fullBuilt);
   })();
 
   return {
     setHeatmap(enabled) {
       heatmap = enabled;
       mesh?.material.setHeatmap(enabled);
+      needsRender = true;
     },
     setMaterial(enabled) {
       material = enabled;
       mesh?.material.setMaterial(enabled);
+      needsRender = true;
     },
-    setDistance,
+    setDistance(km) {
+      setDistance(km);
+      needsRender = true;
+    },
     ready,
     setScroll(progress) {
       scrollProgress = THREE.MathUtils.clamp(progress, 0, 1);
+      needsRender = true;
     },
     setPaused(value) {
       paused = value;
+      needsRender = true;
     },
     dispose() {
       disposed = true;

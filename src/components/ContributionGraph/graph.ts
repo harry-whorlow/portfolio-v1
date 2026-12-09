@@ -97,6 +97,8 @@ const paint = (material: THREE.ShaderMaterial, color: string) =>
 
 export const createGraph = (canvas: HTMLCanvasElement, { weeks, colors, onHover, onRender }: GraphOptions) => {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  // checking each shader for errors makes the main thread wait for the GPU to finish compiling it
+  renderer.debug.checkShaderErrors = import.meta.env.DEV;
   renderer.setClearColor(0x000000, 0);
 
   const scene = new THREE.Scene();

@@ -77,12 +77,6 @@ export function createTopoMaterial(
         uniform bool uCoastline;
         varying vec2 vGridUv;
 
-        float heightAt(sampler2D map, ivec2 p, ivec2 size) {
-          p.x = (p.x % size.x + size.x) % size.x;
-          p.y = clamp(p.y, 0, size.y - 1);
-          return texelFetch(map, p, 0).r;
-        }
-
         vec4 bspline(float f) {
           float f2 = f * f;
           float f3 = f2 * f;
@@ -94,23 +88,28 @@ export function createTopoMaterial(
           ) / 6.0;
         }
 
+        // A cubic B-spline over the 4x4 heights around uv, which curves the contours smoothly between texels. The
+        // texture is linearly filtered, so each pair of taps along an axis folds into one filtered read placed
+        // between them by their weights: 4 reads instead of 16 (GPU Gems 2, ch. 20). The texture repeats left to
+        // right and clamps at the poles, matching the wrap of the grid.
         float smoothHeight(sampler2D map, vec2 uv) {
-          ivec2 size = textureSize(map, 0);
-          vec2 p = uv * vec2(float(size.x), float(size.y - 1));
+          vec2 size = vec2(textureSize(map, 0));
+          vec2 p = uv * vec2(size.x, size.y - 1.0);
           vec2 cell = floor(p);
           vec2 f = p - cell;
-          ivec2 base = ivec2(cell) - 1;
           vec4 wx = bspline(f.x);
           vec4 wy = bspline(f.y);
-          float h = 0.0;
-          for (int y = 0; y < 4; y++) {
-            float row = 0.0;
-            for (int x = 0; x < 4; x++) {
-              row += wx[x] * heightAt(map, base + ivec2(x, y), size);
-            }
-            h += wy[y] * row;
-          }
-          return h;
+          vec2 g0 = vec2(wx.x + wx.y, wy.x + wy.y);
+          vec2 g1 = vec2(wx.z + wx.w, wy.z + wy.w);
+          // texel i's centre is at (i + 0.5) / size; these sit between texels cell-1 and cell, and cell+1 and cell+2
+          vec2 t0 = (cell - 0.5 + vec2(wx.y, wy.y) / g0) / size;
+          vec2 t1 = (cell + 1.5 + vec2(wx.w, wy.w) / g1) / size;
+          // t0 and t1 jump where uv crosses a texel, so the mip level is chosen from uv's own slope instead of
+          // theirs; otherwise every texel boundary would read a needlessly blurry level and show as a grid of seams
+          vec2 dx = dFdx(uv);
+          vec2 dy = dFdy(uv);
+          return g0.y * (g0.x * textureGrad(map, t0, dx, dy).r + g1.x * textureGrad(map, vec2(t1.x, t0.y), dx, dy).r) +
+            g1.y * (g0.x * textureGrad(map, vec2(t0.x, t1.y), dx, dy).r + g1.x * textureGrad(map, t1, dx, dy).r);
         }
 
         vec3 ramp(float t) {

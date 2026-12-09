@@ -4,7 +4,7 @@ import type { Mark } from '../data/marks';
 import heightMeta from './data/earth-1024x512-5m.json';
 import heightUrl from './data/earth-1024x512-5m.bin.gz?url';
 import { RAMP } from './palette';
-import { createPlanetGeometry, decodeHeights } from './planet';
+import { loadHeightmap } from './planet';
 import { createTopoMaterial } from './topo-material';
 
 // the darkest purple disappears on black, so markers pick from the rest of the ramp
@@ -315,6 +315,10 @@ export function createGlobe(
   const coarsePointer = window.matchMedia('(pointer: coarse)').matches;
   const pixelRatio = Math.min(window.devicePixelRatio, coarsePointer ? 1.5 : 2);
   renderer.setPixelRatio(pixelRatio);
+  // checking each shader for errors makes the main thread wait for the GPU to finish compiling it
+  renderer.debug.checkShaderErrors = import.meta.env.DEV;
+  // set whenever something changes the picture, so a paused, still globe can skip drawing frames
+  let needsRender = true;
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 50);
@@ -338,14 +342,20 @@ export function createGlobe(
       if (!response.ok) throw new Error(`height map ${response.status}`);
       return response.arrayBuffer();
     })
-    .then((buffer) => decodeHeights(new Uint8Array(buffer), heightMeta))
-    .then((heights) => {
-      if (disposed) return;
-      const built = createPlanetGeometry(heights, heightMeta, EXAGGERATION, coarsePointer ? MOBILE_MESH : MESH);
+    .then((buffer) =>
+      loadHeightmap(new Uint8Array(buffer), heightMeta, EXAGGERATION, coarsePointer ? MOBILE_MESH : MESH)
+    )
+    .then((built) => {
+      if (disposed) {
+        built.geometry.dispose();
+        built.heightTexture.dispose();
+        return;
+      }
       heightTexture = built.heightTexture;
       const material = createTopoMaterial(heightTexture, heightMeta.minKm, heightMeta.maxKm, false, CONTOUR_KM, true);
       surface = new THREE.Mesh(built.geometry, material);
       globe.add(surface);
+      needsRender = true;
     })
     // the markers and comets still work on the bare sphere, so this only needs reporting
     .catch((error) => console.error('[globe] failed to load the height map', error));
@@ -365,8 +375,13 @@ export function createGlobe(
     target.multiplyQuaternions(qPitch.setFromAxisAngle(X, pitch), qYaw.setFromAxisAngle(UP, yaw));
 
   const globeHeightOf = (height: number) => height / (1 + 2 * margin);
+  // the canvas's size, cached here so the per-frame code never has to read layout
+  let canvasWidth = 1;
+  let canvasHeight = 1;
   const resize = () => {
     const { clientWidth, clientHeight } = canvas;
+    canvasWidth = clientWidth;
+    canvasHeight = clientHeight;
     renderer.setSize(clientWidth, clientHeight, false);
     // The camera frames the whole globe, then draws the part of that frame the canvas covers: the left of it when
     // visibleWidth < 1, and past its top and bottom by the margin.
@@ -380,6 +395,7 @@ export function createGlobe(
       camera.setViewOffset(fullWidth, globeHeight, 0, -marginPx, clientWidth, clientHeight);
     } else camera.clearViewOffset();
     camera.updateProjectionMatrix();
+    needsRender = true;
   };
   const resizeObserver = new ResizeObserver(resize);
   resizeObserver.observe(canvas);
@@ -390,17 +406,16 @@ export function createGlobe(
   let dragPointer: number | null = null;
   let lastX = 0;
   let lastY = 0;
-  // the pointer over the canvas, for hover readouts; null once it leaves
+  // the pointer over the canvas, for hover readouts; null once it leaves. Kept in viewport coordinates and turned
+  // into canvas ones once a frame (the canvas moves as the page scrolls), not on every pointer event.
+  let hoverClient: { x: number; y: number } | null = null;
   let hover: { x: number; y: number } | null = null;
 
-  const localPoint = (e: PointerEvent) => {
-    const rect = canvas.getBoundingClientRect();
-    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
-  };
+  const localPoint = (e: PointerEvent) => ({ x: e.clientX, y: e.clientY });
 
   const onPointerDown = (e: PointerEvent) => {
     // a tap picks the nearest marker; touch drags are left to the page so phones can scroll past the globe
-    hover = localPoint(e);
+    hoverClient = localPoint(e);
     if (busy || dragPointer !== null || e.button !== 0 || e.pointerType === 'touch') return;
     dragPointer = e.pointerId;
     lastX = e.clientX;
@@ -408,9 +423,9 @@ export function createGlobe(
     canvas.setPointerCapture(e.pointerId);
   };
   const onPointerMove = (e: PointerEvent) => {
-    if (e.pointerType !== 'touch') hover = localPoint(e);
+    if (e.pointerType !== 'touch') hoverClient = localPoint(e);
     if (e.pointerId !== dragPointer || busy) return;
-    const scale = DRAG_SPEED / Math.max(globeHeightOf(canvas.clientHeight), 1);
+    const scale = DRAG_SPEED / Math.max(globeHeightOf(canvasHeight), 1);
     pose.yaw += (e.clientX - lastX) * scale;
     pose.pitch = THREE.MathUtils.clamp(pose.pitch + (e.clientY - lastY) * scale, -1.2, 1.2);
     lastX = e.clientX;
@@ -420,7 +435,7 @@ export function createGlobe(
     if (e.pointerId === dragPointer) dragPointer = null;
   };
   const onPointerLeave = (e: PointerEvent) => {
-    if (e.pointerType !== 'touch') hover = null;
+    if (e.pointerType !== 'touch') hoverClient = null;
   };
   canvas.addEventListener('pointerdown', onPointerDown);
   canvas.addEventListener('pointermove', onPointerMove);
@@ -458,7 +473,7 @@ export function createGlobe(
         .applyQuaternion(globe.quaternion);
     if (occluded(world)) return null;
     world.project(camera);
-    return { x: ((world.x + 1) / 2) * canvas.clientWidth, y: ((1 - world.y) / 2) * canvas.clientHeight };
+    return { x: ((world.x + 1) / 2) * canvasWidth, y: ((1 - world.y) / 2) * canvasHeight };
   };
 
   const readout = (): Readout | null => {
@@ -498,13 +513,25 @@ export function createGlobe(
   // only advances while playing, so the contours pick up where they stopped
   let flowSeconds = 0;
   const frame = (time: number) => {
+    // one layout read a frame, at the start before anything is written
+    if (hoverClient) {
+      const rect = canvas.getBoundingClientRect();
+      hover = { x: hoverClient.x - rect.left, y: hoverClient.y - rect.top };
+    } else if (hover) {
+      // the pointer just left: one more frame, so the readout drops back to the last landed city
+      hover = null;
+      needsRender = true;
+    }
     timer.update(time);
     const dt = Math.min(timer.getDelta(), 0.1);
     if (!paused) flowSeconds += dt;
     surface?.material.setTime(flowSeconds);
     if (!paused && !busy && dragPointer === null) pose.yaw += AUTO_SPIN * dt;
     poseQuaternion(pose.yaw, pose.pitch, globe.quaternion);
-    glide(dt);
+    const glided = glide(dt);
+    // paused with nothing moving: the last frame (and its readouts) are still on screen
+    if (paused && !glided && !needsRender && !animating()) return;
+    needsRender = false;
     renderer.render(scene, camera);
     onReadout?.(readout());
     onLabels?.(labels());
@@ -512,6 +539,7 @@ export function createGlobe(
 
   // only animate while the canvas is on screen
   const visibility = new IntersectionObserver(([entry]) => {
+    needsRender = true;
     renderer.setAnimationLoop(entry.isIntersecting ? frame : null);
     if (!entry.isIntersecting) {
       onReadout?.(null);
@@ -615,13 +643,25 @@ export function createGlobe(
   };
 
   const glidePosition = new THREE.Vector3();
+  // eases markers towards their spread-out spots, and says whether any moved
   const glide = (dt: number) => {
     const ease = 1 - Math.exp(-SPREAD_RATE * dt);
+    let moved = false;
     for (const marker of markers.values()) {
       if (marker.group.position.distanceToSquared(marker.normal) < 1e-10) continue;
       place(marker, glidePosition.copy(marker.group.position).lerp(marker.normal, ease).normalize());
+      moved = true;
     }
+    return moved;
   };
+
+  // anything still playing out: a landing, a drag or hover, an impact ring, or a marker growing or stretching
+  const animating = () =>
+    busy ||
+    dragPointer !== null ||
+    hover !== null ||
+    impacts.children.length > 0 ||
+    [...markers.values()].some((marker) => gsap.isTweening(marker.state));
 
   const markerFor = (hello: Mark) => {
     let marker = markers.get(hello.id);
@@ -654,6 +694,7 @@ export function createGlobe(
 
   return {
     setHellos(hellos) {
+      needsRender = true;
       const fresh = new Set(hellos.filter((hello) => !markers.has(hello.id)).map((hello) => hello.id));
       hellos.forEach(markerFor);
       // re-space whenever cities change, so a new arrival nudges its neighbours aside
@@ -670,6 +711,7 @@ export function createGlobe(
     },
 
     land(hello) {
+      needsRender = true;
       const marker = markerFor(hello);
       // neighbours shuffle aside for a new or taller marker, and the comet aims for where it will actually stand
       spread();
@@ -771,6 +813,7 @@ export function createGlobe(
 
     setPaused(value) {
       paused = value;
+      needsRender = true;
     },
 
     dispose() {

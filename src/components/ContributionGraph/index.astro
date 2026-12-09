@@ -190,36 +190,57 @@ const last = weeks.at(-1)?.at(-1)?.date;
     const tooltip = root.querySelector<HTMLElement>('.contribution-tooltip')!;
     const months = root.querySelector<HTMLElement>('.contribution-months')!;
 
-    const graph = createGraph(canvas, {
-      weeks: JSON.parse(root.dataset.weeks!),
-      colors: { ...JSON.parse(root.dataset.colors!), ...themeColors(root) },
-      onHover: (day, x, y) => {
-        tooltip.hidden = !day;
-        if (!day) return;
-        const date = format.format(new Date(day.date));
-        const total = day.openSource + day.personal;
-        tooltip.textContent = total
-          ? `${date} · ${plural(total, 'contribution')} · ${day.openSource} open source · ${day.personal} personal`
-          : `${date} · no contributions`;
-        const half = tooltip.offsetWidth / 2;
-        tooltip.style.left = `${Math.min(Math.max(x, half), canvas.clientWidth - half)}px`;
-        tooltip.style.top = `${y}px`;
+    // The graph is a WebGL scene well below the fold, so it isn't built until it's about to scroll into view: creating
+    // a WebGL context and compiling its shaders on load would hold up the first paint of the hero.
+    let graph: ReturnType<typeof createGraph> | undefined;
+    let rising = false;
+    let shown = themeColors(root);
+    const build = () => {
+      graph = createGraph(canvas, {
+        weeks: JSON.parse(root.dataset.weeks!),
+        colors: { ...JSON.parse(root.dataset.colors!), ...shown },
+        onHover: (day, x, y) => {
+          tooltip.hidden = !day;
+          if (!day) return;
+          const date = format.format(new Date(day.date));
+          const total = day.openSource + day.personal;
+          tooltip.textContent = total
+            ? `${date} · ${plural(total, 'contribution')} · ${day.openSource} open source · ${day.personal} personal`
+            : `${date} · no contributions`;
+          const half = tooltip.offsetWidth / 2;
+          tooltip.style.left = `${Math.min(Math.max(x, half), canvas.clientWidth - half)}px`;
+          tooltip.style.top = `${y}px`;
+        },
+        onRender: (starts) => {
+          while (months.children.length < starts.length) months.append(document.createElement('span'));
+          while (months.children.length > starts.length) months.lastElementChild!.remove();
+          starts.forEach(({ label, x, y }, i) => {
+            const span = months.children[i] as HTMLElement;
+            span.textContent = label;
+            span.style.transform = `translate(${x}px, ${y}px) translate(-50%, 0)`;
+          });
+        },
+      });
+      if (rising) graph.setRising(true);
+      onAnimationsPaused(graph.setPaused);
+    };
+    const nearView = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry.isIntersecting) return;
+        nearView.disconnect();
+        build();
       },
-      onRender: (starts) => {
-        while (months.children.length < starts.length) months.append(document.createElement('span'));
-        while (months.children.length > starts.length) months.lastElementChild!.remove();
-        starts.forEach(({ label, x, y }, i) => {
-          const span = months.children[i] as HTMLElement;
-          span.textContent = label;
-          span.style.transform = `translate(${x}px, ${y}px) translate(-50%, 0)`;
-        });
-      },
-    });
-    onAnimationsPaused(graph.setPaused);
+      { rootMargin: '100% 0px' }
+    );
+    nearView.observe(canvas);
+
+    const setRising = (value: boolean) => {
+      rising = value;
+      graph?.setRising(value);
+    };
 
     const theme = root.closest('.theme');
     if (theme) {
-      let shown = themeColors(root);
       new MutationObserver(() => {
         const from = shown;
         const to = themeColors(root);
@@ -234,7 +255,7 @@ const last = weeks.at(-1)?.at(-1)?.date;
               ink: gsap.utils.interpolate(from.ink, to.ink, mix.t),
               paper: gsap.utils.interpolate(from.paper, to.paper, mix.t),
             };
-            graph.setColors(shown);
+            graph?.setColors(shown);
           },
         });
       }).observe(theme, { attributes: true, attributeFilter: ['data-theme'] });
@@ -245,17 +266,17 @@ const last = weeks.at(-1)?.at(-1)?.date;
       start: 'bottom 90%',
       end: 'bottom 50%',
       refreshPriority: -1,
-      onEnter: () => graph.setRising(true),
-      onLeave: () => graph.setRising(true),
-      onEnterBack: () => graph.setRising(false),
-      onLeaveBack: () => graph.setRising(false),
+      onEnter: () => setRising(true),
+      onLeave: () => setRising(true),
+      onEnterBack: () => setRising(false),
+      onLeaveBack: () => setRising(false),
     });
 
     const show = (weeks: Weeks) => {
       const json = JSON.stringify(weeks);
       if (!weeks.length || json === root.dataset.weeks) return;
       root.dataset.weeks = json;
-      graph.setData(weeks);
+      graph?.setData(weeks);
       updateCaption(root, weeks);
     };
 

@@ -1,0 +1,10 @@
+/_astro/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/cv/harry-whorlow.humans.cv.pdf
+  Content-Disposition: attachment; filename="harry-whorlow.humans.cv.pdf"
+  Content-Type: application/pdf
+
+/cv/harry-whorlow.machines.cv.pdf
+  Content-Disposition: attachment; filename="harry-whorlow.machines.cv.pdf"
+  Content-Type: application/pdf

@@ -133,8 +133,6 @@ const progressColors = [RAMP[2], RAMP[4], RAMP[6]];
       id="fourth-section"
       aria-labelledby="contact-title"
       class="relative flex h-screen flex-col overflow-hidden">
-      <canvas id="mars-canvas" class="absolute inset-0 block h-full w-full" aria-hidden="true"></canvas>
-
       <div class="pointer-events-none relative p-5 md:p-10">
         <h2 id="contact-title" class="mt-10 leading-none font-bold">
           <span class="block text-[9vw] md:text-[5rem]">So Lets Work,</span>
@@ -208,31 +206,21 @@ const progressColors = [RAMP[2], RAMP[4], RAMP[6]];
       // fades in once its heights have landed.
       const canvas = document.querySelector<HTMLCanvasElement>('#moon-canvas');
       let moon: ReturnType<typeof createMoon> | null = null;
-      const moonCreated = afterPageTransition().then(() => {
-        if (!canvas) return;
-        const fadeIn = pageTransitioned() && !prefersReducedMotion();
-        if (fadeIn) gsap.set(canvas, { opacity: 0 });
-        moon = createMoon(canvas);
-        moon.setScroll(intro.scrollTrigger?.progress ?? 0);
-        onAnimationsPaused(moon.setPaused);
-        if (fadeIn) moon.ready.then(() => gsap.to(canvas, { opacity: 1, duration: 0.8, ease: 'power2.out' }));
-        return moon;
-      });
+      // it also waits a frame past the first paint, so the hero text is on screen before WebGL starts up
+      const afterFirstPaint = () => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve)));
+      afterPageTransition()
+        .then(afterFirstPaint)
+        .then(() => {
+          if (!canvas) return;
+          const fadeIn = pageTransitioned() && !prefersReducedMotion();
+          if (fadeIn) gsap.set(canvas, { opacity: 0 });
+          moon = createMoon(canvas);
+          moon.setScroll(intro.scrollTrigger?.progress ?? 0);
+          onAnimationsPaused(moon.setPaused);
+          if (fadeIn) moon.ready.then(() => gsap.to(canvas, { opacity: 1, duration: 0.8, ease: 'power2.out' }));
+          return moon;
+        });
 
-      // Mars sits at the bottom of the page, so its code and heightmaps wait until the moon is up and the
-      // browser is idle, keeping them off the critical path.
-      const marsCanvas = document.querySelector<HTMLCanvasElement>('#mars-canvas');
-      const whenIdle = (callback: () => void) =>
-        'requestIdleCallback' in window ? requestIdleCallback(callback, { timeout: 4000 }) : setTimeout(callback, 1000);
-      if (marsCanvas) {
-        moonCreated
-          .then((moon) => moon?.ready)
-          .then(() =>
-            whenIdle(() =>
-              import('../three/mars').then(({ createMars }) => onAnimationsPaused(createMars(marsCanvas).setPaused))
-            )
-          );
-      }
       // the flock only flies on the light theme, and is paused and faded out whenever the page goes dark
       const boids = document.querySelector<HTMLElement>('[data-boids]');
       const theme = document.querySelector<HTMLElement>('.theme')!;

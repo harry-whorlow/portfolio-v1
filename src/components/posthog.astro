@@ -29,8 +29,14 @@ const isDevelopment = import.meta.env.DEV;
           (((p = t.createElement('script')).type = 'text/javascript'),
             (p.crossOrigin = 'anonymous'),
             (p.async = !0),
-            (p.src = s.api_host + '/static/array.js'),
-            (r = t.getElementsByTagName('script')[0]).parentNode.insertBefore(p, r));
+            (p.src = s.api_host + '/static/array.js'));
+          // the stub queues every call, so the ~100 KB SDK can wait until the page has loaded and gone idle
+          var inject = function () {
+            (r = t.getElementsByTagName('script')[0]).parentNode.insertBefore(p, r);
+          };
+          window.addEventListener('load', function () {
+            'requestIdleCallback' in window ? requestIdleCallback(inject, { timeout: 3000 }) : setTimeout(inject, 1);
+          });
           var u = e;
           for (
             void 0 !== a ? (u = e[a] = []) : (a = 'posthog'),
