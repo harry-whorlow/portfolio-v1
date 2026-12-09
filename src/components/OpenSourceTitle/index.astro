@@ -1,9 +1,11 @@
 ---
 interface Props {
   color: string;
+  // the branch inside the title and the shallower one on the right use the first, the deeper one the second
+  branchColors: [string, string];
 }
 
-const { color } = Astro.props;
+const { color, branchColors } = Astro.props;
 
 const letters = [...'Open Source'].flatMap((char, i, all) =>
   char === ' ' ? [] : [{ char, wordStart: all[i - 1] === ' ' }]
@@ -12,39 +14,43 @@ const letters = [...'Open Source'].flatMap((char, i, all) =>
 
 <h2
   id="open-source-title"
-  class="os-title mt-10 text-[12vw] leading-none font-bold md:text-[10rem]"
+  class="osc-title mt-10 text-[12vw] leading-none font-bold md:text-[10rem]"
   aria-label="Open Source"
+  data-branch-colors={JSON.stringify(branchColors)}
   style={`--fill-color: ${color}`}>
-  <span class="os-line" aria-hidden="true"></span>
   {letters.map(({ char, wordStart }) => (
-    <span class:list={['os-letter', { 'os-word-start': wordStart }]} data-char={char} aria-hidden="true">
+    <span class:list={['osc-letter', { 'osc-word-start': wordStart }]} data-char={char} aria-hidden="true">
       {char}
     </span>
   ))}
-  <span class="os-baseline" aria-hidden="true"></span>
+  <span class="osc-baseline" aria-hidden="true"></span>
 
-  <svg class="os-stream-svg" aria-hidden="true">
-    <path class="os-stream" />
+  <svg class="osc-graph" aria-hidden="true">
+    <path class="osc-line osc-main"></path>
+    <g class="osc-branches"></g>
+    <g class="osc-commits"></g>
   </svg>
 </h2>
 
 <style>
-  .os-title {
+  .osc-title {
     position: relative;
+    /* room under the letters for the graph and its two branch lanes */
+    padding-bottom: 0.7em;
   }
 
-  .os-letter {
+  .osc-letter {
     position: relative;
     display: inline-block;
     font-family: inherit;
   }
 
-  .os-word-start {
+  .osc-word-start {
     margin-left: 0.25em;
   }
 
   /* a coloured copy of the letter, revealed left to right as --fill goes 0% -> 100% */
-  .os-letter::after {
+  .osc-letter::after {
     content: attr(data-char);
     content: attr(data-char) / '';
 
@@ -57,24 +63,13 @@ const letters = [...'Open Source'].flatMap((char, i, all) =>
     clip-path: inset(0 calc(100% - var(--fill, 0%)) 0 0);
   }
 
-  .os-line {
-    position: absolute;
-    height: 2px;
-
-    background-color: var(--fill-color);
-
-    transform: scaleX(0);
-    transform-origin: left center;
-    pointer-events: none;
-  }
-
-  .os-baseline {
+  .osc-baseline {
     display: inline-block;
     width: 0;
     height: 0;
   }
 
-  .os-stream-svg {
+  .osc-graph {
     position: absolute;
     inset: 0;
     width: 100%;
@@ -83,11 +78,46 @@ const letters = [...'Open Source'].flatMap((char, i, all) =>
     pointer-events: none;
   }
 
-  .os-stream {
+  .osc-graph :global(.osc-line) {
+    --c: var(--fill-color);
+
     fill: none;
-    stroke: var(--fill-color);
-    stroke-width: 2;
+    stroke: var(--c);
+    stroke-width: var(--stroke, 3px);
+    stroke-linecap: round;
     stroke-dasharray: 0 100000;
+  }
+
+  /* each commit pops in as the line reaches it */
+  .osc-graph :global(.osc-commit) {
+    --c: var(--fill-color);
+
+    fill: var(--c);
+    stroke: var(--c);
+    stroke-width: var(--stroke, 3px);
+
+    transform: scale(0);
+    transform-box: fill-box;
+    transform-origin: center;
+    transition: transform 0.4s cubic-bezier(0.34, 1.8, 0.64, 1);
+  }
+
+  /* merge commits are drawn as a ring, the way most git graphs show them */
+  .osc-graph :global(.osc-commit.is-merge) {
+    fill: var(--theme-bg);
+    transition:
+      transform 0.4s cubic-bezier(0.34, 1.8, 0.64, 1),
+      fill 0.6s ease;
+  }
+
+  .osc-graph :global(.osc-commit.is-on) {
+    transform: scale(1);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .osc-graph :global(.osc-commit) {
+      transition: none;
+    }
   }
 </style>
 
@@ -96,84 +126,179 @@ const letters = [...'Open Source'].flatMap((char, i, all) =>
   import ScrollTrigger from 'gsap/ScrollTrigger';
 
   import { prefersReducedMotion } from '../../utils/motion';
+  import { measureInk } from './ink';
 
   gsap.registerPlugin(ScrollTrigger);
 
   const reduceMotion = prefersReducedMotion();
+  const clamp01 = gsap.utils.clamp(0, 1);
 
-  // how far (px) the line drops out of the e before heading right; on phones the copy sits right under the e,
-  // so the line runs through the gap above it instead
-  const drop = () => (window.matchMedia('(width < 48rem)').matches ? 14 : 64);
+  const SVG = 'http://www.w3.org/2000/svg';
 
-  const clamp = (value: number, max: number) => gsap.utils.clamp(0, max, value);
+  // letter indexes in "OpenSource": a branch forks off main under the u, carries the r and c, and merges back at the e
+  const FORK = 6;
+  const BRANCH = [7, 8];
+  const MERGE = 9;
+
+  // past the title the graph splits down into two branches, which then fold back up: the deeper one merges into the
+  // shallower one, and that merges into main. Positions are in lane widths right of the merge commit at the final e.
+  // depth is how many lanes below main a branch runs and into the depth it merges into (0 is main); the deeper one
+  // forks first so they never cross. A curve takes about 1.5 per lane it moves, so leave room around from/to.
+  // color indexes branchColors.
+  type TailBranch = { from: number; to: number; depth: number; into: number; color: number; commits: number[] };
+  const TAIL_BRANCHES: TailBranch[] = [
+    { from: 3, to: 9, depth: 2, into: 1, color: 1, commits: [6.25] },
+    { from: 5, to: 11, depth: 1, into: 0, color: 0, commits: [7.5] },
+  ];
+  // main's commits past the title: the two forks and one while the branches are out
+  const TAIL_MAIN = [3, 5, 8.25];
+  // after the branches are merged back, main keeps committing this often until it's off screen
+  const TAIL_MAIN_EVERY = 2;
+
+  type Commit = { x: number; y: number; color?: string; merge?: boolean };
 
   document.fonts.ready.then(() => {
-    const title = document.querySelector<HTMLElement>('.os-title')!;
-    const line = title.querySelector<HTMLElement>('.os-line')!;
-    const baseline = title.querySelector<HTMLElement>('.os-baseline')!;
-    const stream = title.querySelector<SVGPathElement>('.os-stream')!;
-    const letters = gsap.utils.toArray<HTMLElement>('.os-letter', title);
+    const title = document.querySelector<HTMLElement>('.osc-title');
+    if (!title) return;
 
-    const ctx = document.createElement('canvas').getContext('2d')!;
+    const baseline = title.querySelector<HTMLElement>('.osc-baseline')!;
+    const main = title.querySelector<SVGPathElement>('.osc-main')!;
+    const branchGroup = title.querySelector<SVGGElement>('.osc-branches')!;
+    const commitGroup = title.querySelector<SVGGElement>('.osc-commits')!;
+    const letters = gsap.utils.toArray<HTMLElement>('.osc-letter', title);
+    const branchColors: string[] = JSON.parse(title.dataset.branchColors!);
 
-    // in title coords: where the fill starts, and how long each leg is (line in, fill across, line out)
-    let fillStart = 0;
-    let legs = [0, 0, 0];
-    // each letter's left and width, measured in layout() so scrolling only writes; reading them while writing the
-    // fills would make the browser redo layout once per letter, every scroll update
+    // one path per branch: the one inside the title, then the tail's
+    const branchPaths = Array.from({ length: 1 + TAIL_BRANCHES.length }, () => {
+      const path = document.createElementNS(SVG, 'path');
+      path.classList.add('osc-line');
+      branchGroup.append(path);
+      return path;
+    });
+
+    // in title coords: where the tip starts and ends (the screen's edges), each letter's box, the commits, and
+    // samples of each branch path so its drawn length can follow the tip's x
+    let startX = 0;
+    let endX = 0;
     let boxes: { left: number; width: number }[] = [];
-
-    const ink = (letter: HTMLElement) => {
-      const style = getComputedStyle(letter);
-      ctx.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-      const m = ctx.measureText(letter.dataset.char!);
-      return {
-        l: letter.offsetLeft - m.actualBoundingBoxLeft,
-        r: letter.offsetLeft + m.actualBoundingBoxRight,
-        h: m.actualBoundingBoxAscent,
-      };
-    };
+    let commits: { x: number; circle: SVGCircleElement }[] = [];
+    let branches: { path: SVGPathElement; length: number; samples: { x: number; length: number }[] }[] = [];
 
     const layout = () => {
-      const baseY = baseline.offsetTop;
+      const fontSize = parseFloat(getComputedStyle(title).fontSize);
+      const inks = letters.map(measureInk);
+      const descent = Math.max(...inks.map((i) => i.descent));
+
+      const y = baseline.offsetTop + descent + fontSize * 0.12;
+      const lane = Math.max(10, fontSize * 0.22);
+      const radius = Math.max(3, fontSize * 0.045);
+      title.style.setProperty('--stroke', `${Math.max(2, fontSize * 0.018)}px`);
+
       const titleLeft = title.getBoundingClientRect().left;
-      const o = ink(letters[0]);
-      const e = ink(letters[letters.length - 1]);
-
-      // the line comes in from the page's left edge and meets the top of the O
-      const edge = -titleLeft;
-      const oTop = (o.l + o.r) / 2;
-      line.style.left = `${edge}px`;
-      line.style.top = `${baseY - o.h - 1}px`;
-      line.style.width = `${oTop - edge}px`;
-
-      // then carries on out of the bottom of the e, straight down, then to the right edge of the screen
-      const offRight = document.documentElement.clientWidth - titleLeft;
-      stream.setAttribute('d', `M${(e.l + e.r) / 2} ${baseY} V${baseY + drop()} H${offRight}`);
-      const length = stream.getTotalLength();
-      stream.style.strokeDasharray = `${length} ${length}`;
-
-      fillStart = o.l;
-      legs = [oTop - edge, e.r - o.l, length];
+      startX = -titleLeft;
+      endX = document.documentElement.clientWidth - titleLeft;
       boxes = letters.map((letter) => ({ left: letter.offsetLeft, width: letter.offsetWidth }));
+
+      main.setAttribute('d', `M${startX} ${y} H${endX}`);
+      main.style.strokeDasharray = `${endX - startX} ${endX - startX}`;
+
+      const letterX = inks.map((i) => (i.l + i.r) / 2);
+      const mx = letterX[MERGE];
+      const at = (s: number) => mx + s * lane;
+
+      const all: Commit[] = [];
+
+      // the title: a commit under each letter, the r and c out on the branch, the final e merging it back
+      letterX.forEach((x, i) => {
+        if (BRANCH.includes(i)) all.push({ x, y: y + lane, color: branchColors[0] });
+        else all.push({ x, y, merge: i === MERGE });
+      });
+
+      // the tail: main's own commits, a merge commit wherever a branch lands back on main, then main carrying on
+      const depthY = (depth: number) => y + depth * lane;
+      const depthColor = (depth: number) => {
+        const branch = TAIL_BRANCHES.find((b) => b.depth === depth);
+        return branch ? branchColors[branch.color] : undefined;
+      };
+      TAIL_MAIN.forEach((s) => all.push({ x: at(s), y }));
+      TAIL_BRANCHES.forEach((b) => all.push({ x: at(b.to), y: depthY(b.into), color: depthColor(b.into), merge: true }));
+      const lastMerge = Math.max(...TAIL_BRANCHES.map((b) => b.to));
+      for (let s = lastMerge + TAIL_MAIN_EVERY; at(s) < endX; s += TAIL_MAIN_EVERY) all.push({ x: at(s), y });
+
+      // a curve's horizontal half-width when it moves `lanes` lanes; bigger moves get more room so they aren't too steep
+      const halfWidth = (lanes: number) => lane * 0.75 * (1 + (lanes - 1) * 0.5);
+      const shapes = [
+        { from: letterX[FORK], to: mx, laneY: depthY(1), toY: y, color: branchColors[0] },
+        ...TAIL_BRANCHES.map((b) => {
+          const color = branchColors[b.color];
+          b.commits.forEach((s) => all.push({ x: at(s), y: depthY(b.depth), color }));
+          return { from: at(b.from), to: at(b.to), laneY: depthY(b.depth), toY: depthY(b.into), color };
+        }),
+      ];
+
+      // an S-curve down from main into the branch's lane, along it, and an S-curve back up into what it merges into
+      branches = shapes.map(({ from, to, laneY, toY, color }, i) => {
+        const path = branchPaths[i];
+        path.style.setProperty('--c', color);
+        const co = halfWidth(Math.round((laneY - y) / lane));
+        const ci = halfWidth(Math.round((laneY - toY) / lane));
+        const out = `M${from} ${y} C${from + co} ${y} ${from + co} ${laneY} ${from + 2 * co} ${laneY}`;
+        const back = `H${to - 2 * ci} C${to - ci} ${laneY} ${to - ci} ${toY} ${to} ${toY}`;
+        path.setAttribute('d', `${out} ${back}`);
+        const length = path.getTotalLength();
+        path.style.strokeDasharray = `${length} ${length}`;
+        const samples = Array.from({ length: 65 }, (_, j) => {
+          const l = (length * j) / 64;
+          return { x: path.getPointAtLength(l).x, length: l };
+        });
+        return { path, length, samples };
+      });
+
+      // commits depend on the screen width, so they're rebuilt each layout; render() puts their state back after
+      commitGroup.replaceChildren();
+      commits = all
+        .filter((commit) => commit.x <= endX + radius)
+        .map(({ x, y: cy, color, merge }) => {
+          const circle = document.createElementNS(SVG, 'circle');
+          circle.classList.add('osc-commit');
+          if (merge) circle.classList.add('is-merge');
+          if (color) circle.style.setProperty('--c', color);
+          circle.setAttribute('cx', `${x}`);
+          circle.setAttribute('cy', `${cy}`);
+          circle.setAttribute('r', `${merge ? radius * 1.4 : radius}`);
+          commitGroup.append(circle);
+          return { x, circle };
+        });
     };
 
-    // one tip runs the whole way at a steady pace: in along the line, across the letters, then out of the e
+    // how much of a branch is drawn once the tip reaches x; the paths only ever move right, so x maps to one length
+    const drawnAt = ({ length, samples }: (typeof branches)[number], x: number) => {
+      if (x <= samples[0].x) return 0;
+      for (let i = 1; i < samples.length; i++) {
+        const a = samples[i - 1];
+        const b = samples[i];
+        if (x <= b.x) return a.length + ((x - a.x) / (b.x - a.x || 1)) * (b.length - a.length);
+      }
+      return length;
+    };
+
+    // one tip runs from the screen's left edge to its right; everything left of it is drawn, filled and committed
     const render = (progress: number) => {
-      // reduced motion skips the sweep and shows the finished title
+      // reduced motion skips the run and shows the finished graph
       if (reduceMotion) progress = 1;
 
-      const [lineIn, across, out] = legs;
-      const d = progress * (lineIn + across + out);
+      const tip = startX + progress * (endX - startX);
 
-      line.style.transform = `scaleX(${clamp(d / lineIn, 1)})`;
+      main.style.strokeDashoffset = `${endX - tip}`;
+      branches.forEach((branch) => {
+        branch.path.style.strokeDashoffset = `${branch.length - drawnAt(branch, tip)}`;
+      });
 
-      const tip = fillStart + clamp(d - lineIn, across);
-      letters.forEach((letter, i) =>
-        letter.style.setProperty('--fill', `${clamp((tip - boxes[i].left) / boxes[i].width, 1) * 100}%`)
-      );
-
-      stream.style.strokeDashoffset = `${out - clamp(d - lineIn - across, out)}`;
+      letters.forEach((letter, i) => {
+        const { left, width } = boxes[i];
+        letter.style.setProperty('--fill', `${clamp01((tip - left) / width) * 100}%`);
+      });
+      commits.forEach(({ x, circle }) => circle.classList.toggle('is-on', tip >= x));
     };
 
     layout();
@@ -183,8 +308,7 @@ const letters = [...'Open Source'].flatMap((char, i, all) =>
     ScrollTrigger.create({
       trigger: title,
       start: 'top 80%',
-      // finish just before the bottom of the line out of the e scrolls off the top of the screen
-      end: () => `bottom+=${drop()} top+=40`,
+      end: 'bottom 30%',
       invalidateOnRefresh: true,
       onUpdate: (self) => render(self.progress),
       onRefresh: (self) => render(self.progress),
