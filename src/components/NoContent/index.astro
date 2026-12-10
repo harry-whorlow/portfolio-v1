@@ -1,0 +1,219 @@
+---
+import { RAMP } from '../../three/palette';
+
+interface Props {}
+
+const HEAD = 'No content';
+const TAIL = 'yet';
+---
+
+<!--
+  A placeholder for pages that don't have anything on them yet. "No content" decodes out of noise one letter at a
+  time, the dots ripple in, then "yet" is typed after a beat. Every so often the cursor has second thoughts and
+  retypes it. Paused animations (or reduced motion) just show the finished line.
+-->
+<p
+  class="no-content"
+  data-no-content
+  data-ramp={JSON.stringify(RAMP.slice(1, 7))}
+  aria-label={`${HEAD}... ${TAIL}`}>
+  <span class="nc-head" aria-hidden="true">{[...HEAD].map((char) => <span class="nc-char" data-char={char}>{char}</span>)}</span><span class="nc-dots" aria-hidden="true"><span class="nc-dot">.</span><span class="nc-dot">.</span><span class="nc-dot">.</span></span><span class="nc-tail" aria-hidden="true" data-tail={TAIL}>{` ${TAIL}`}</span><span class="nc-cursor" aria-hidden="true"></span>
+</p>
+
+<style>
+  .no-content {
+    margin-top: 2rem;
+    font-family: 'Ingram Mono', monospace;
+    font-size: clamp(1.25rem, 4vw, 2.5rem);
+    line-height: 1.2;
+    white-space: nowrap;
+    color: var(--main-text-light);
+  }
+
+  .nc-char {
+    display: inline-block;
+    min-width: 1ch;
+  }
+
+  /* a letter that hasn't settled yet: dimmed and tinted from the elevation ramp */
+  .nc-char.is-noise {
+    color: var(--noise-color, currentColor);
+    opacity: 0.55;
+  }
+
+  .nc-dot {
+    display: inline-block;
+    opacity: 0;
+  }
+
+  .no-content.is-dots .nc-dot {
+    animation:
+      nc-dot-in 0.3s ease forwards,
+      nc-dot-wave 1.6s ease-in-out infinite;
+  }
+
+  .no-content.is-dots .nc-dot:nth-child(1) {
+    animation-delay: 0s, 0.6s;
+  }
+  .no-content.is-dots .nc-dot:nth-child(2) {
+    animation-delay: 0.2s, 0.8s;
+  }
+  .no-content.is-dots .nc-dot:nth-child(3) {
+    animation-delay: 0.4s, 1s;
+  }
+
+  @keyframes nc-dot-in {
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes nc-dot-wave {
+    0%,
+    60%,
+    100% {
+      transform: translateY(0);
+    }
+    30% {
+      transform: translateY(-0.25em);
+    }
+  }
+
+  .nc-cursor {
+    display: inline-block;
+    width: 0.6em;
+    height: 1em;
+    margin-left: 0.1em;
+    vertical-align: -0.12em;
+    background-color: currentColor;
+    animation: nc-blink 1s steps(1) infinite;
+  }
+
+  /* solid while typing, like a real cursor */
+  .no-content.is-typing .nc-cursor {
+    animation: none;
+  }
+
+  @keyframes nc-blink {
+    50% {
+      opacity: 0;
+    }
+  }
+
+  /* paused (or reduced motion): the finished line, nothing moving */
+  .no-content.is-static .nc-dot {
+    opacity: 1;
+    animation: none;
+  }
+  .no-content.is-static .nc-cursor {
+    animation: none;
+  }
+</style>
+
+<script>
+  import { animationsPaused, onAnimationsPaused } from '../../utils/animations';
+
+  const GLYPHS = '!<>-_\\/[]{}=+*^?#~░▒▓';
+  const SCRAMBLE_STEP = 45; // ms between noise frames
+  const SETTLE_EVERY = 3; // noise frames per settled letter
+  const TYPE_SPEED = 140; // ms per typed letter
+  const RETYPE_EVERY = 7000; // ms between the cursor's second thoughts
+
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const pick = <T,>(list: ArrayLike<T>) => list[Math.floor(Math.random() * list.length)];
+
+  document.querySelectorAll<HTMLElement>('[data-no-content]').forEach((root) => {
+    const chars = Array.from(root.querySelectorAll<HTMLElement>('.nc-char'));
+    const tail = root.querySelector<HTMLElement>('.nc-tail')!;
+    const tailText = ` ${tail.dataset.tail}`;
+    const ramp: string[] = JSON.parse(root.dataset.ramp!);
+
+    // bumped whenever the sequence should stop, so an in-flight run notices and bails
+    let run = 0;
+
+    const showFinished = () => {
+      chars.forEach((c) => {
+        c.textContent = c.dataset.char!;
+        c.classList.remove('is-noise');
+      });
+      tail.textContent = tailText;
+      root.classList.remove('is-typing');
+      root.classList.add('is-dots', 'is-static');
+    };
+
+    const type = async (id: number, text: string) => {
+      root.classList.add('is-typing');
+      for (let i = 1; i <= text.length; i++) {
+        if (id !== run) return false;
+        tail.textContent = text.slice(0, i);
+        await sleep(TYPE_SPEED + Math.random() * 60);
+      }
+      root.classList.remove('is-typing');
+      return id === run;
+    };
+
+    const erase = async (id: number) => {
+      root.classList.add('is-typing');
+      for (let i = tail.textContent!.length - 1; i >= 0; i--) {
+        if (id !== run) return false;
+        tail.textContent = tailText.slice(0, i);
+        await sleep(TYPE_SPEED * 0.6);
+      }
+      root.classList.remove('is-typing');
+      return id === run;
+    };
+
+    const intro = async (id: number) => {
+      tail.textContent = '';
+      root.classList.remove('is-dots', 'is-static');
+
+      // decode: every letter is noise until the settle point sweeps past it
+      for (let frame = 0; ; frame++) {
+        if (id !== run) return;
+        const settled = Math.floor(frame / SETTLE_EVERY);
+        chars.forEach((c, i) => {
+          const done = i < settled || c.dataset.char === ' ';
+          c.textContent = done ? c.dataset.char! : pick(GLYPHS);
+          c.classList.toggle('is-noise', !done);
+          if (!done) c.style.setProperty('--noise-color', pick(ramp));
+        });
+        if (settled >= chars.length) break;
+        await sleep(SCRAMBLE_STEP);
+      }
+
+      root.classList.add('is-dots');
+      await sleep(1400);
+      if (!(await type(id, tailText))) return;
+      await idle(id);
+    };
+
+    // now and then, delete "yet" and think better of it
+    const idle = async (id: number) => {
+      root.classList.remove('is-static');
+      while (id === run) {
+        await sleep(RETYPE_EVERY);
+        if (id !== run || !(await erase(id))) return;
+        await sleep(600);
+        if (!(await type(id, tailText))) return;
+      }
+    };
+
+    // the intro only plays once; after a pause the line just carries on idling
+    let introPlayed = false;
+    onAnimationsPaused((paused) => {
+      run++;
+      if (paused) {
+        showFinished();
+      } else if (!introPlayed) {
+        introPlayed = true;
+        intro(run);
+      } else {
+        showFinished();
+        idle(run);
+      }
+    });
+
+    // if it starts paused, unpausing later shouldn't replay the intro over a finished line
+    if (animationsPaused()) introPlayed = true;
+  });
+</script>
