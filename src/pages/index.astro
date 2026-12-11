@@ -29,10 +29,12 @@ const progressColors = [RAMP[2], RAMP[4], RAMP[6]];
       <canvas id="moon-canvas" class="block h-full w-full" aria-hidden="true"></canvas>
 
       <div class="pointer-events-none absolute top-0 left-0 p-5 md:p-12">
-        <h1 id="hero-title" class="text-[17vw] leading-none font-bold md:text-[10rem]">
+        <h1 id="hero-title" class="text-[17vw] leading-none font-bold tracking-[-0.04em] md:text-[10rem]">
           I'm Harry,
         </h1>
-        <p class="mt-4 text-sm md:text-base">I build tools, teams, and occasionally climb stuff.</p>
+        <p class="brutal-sticker mt-4 text-sm md:mt-6 md:text-base">
+          I build tools, teams, and occasionally climb stuff.
+        </p>
       </div>
 
       <HorizontalProgress colors={progressColors} />
@@ -172,7 +174,34 @@ const progressColors = [RAMP[2], RAMP[4], RAMP[6]];
 
     .theme-link {
       color: var(--theme-link);
+      font-weight: 700;
+      text-decoration-thickness: 3px;
+      text-underline-offset: 3px;
       transition: color 0.6s ease;
+    }
+
+    /* hover floods the link with its colour rather than fading it */
+    .theme-link:hover,
+    .theme-link:focus-visible {
+      color: var(--theme-bg);
+      background-color: var(--theme-link);
+      text-decoration: none;
+      transition: none;
+    }
+
+    /* the tagline as a flat yellow sticker slapped over the moon */
+    .brutal-sticker {
+      display: inline-block;
+      padding: 0.4rem 0.75rem;
+      border: var(--brutal-border) solid #000;
+
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.02em;
+      color: #000;
+      background-color: var(--brutal-accent);
+      box-shadow: var(--brutal-shadow) var(--brutal-shadow) 0 #b8402e;
+      rotate: -1.5deg;
     }
 
     /* only hidden when a script is there to fade it back in */

@@ -400,6 +400,17 @@ const ogImageAlt = "I'm Harry, written above a contour-lined render of the moon.
     --main-text-dark: rgb(31, 33, 36);
 
     --accent-primary: rgb(60, 134, 147);
+
+    /* neo-brutalist primitives: heavy outlines and hard, unblurred offset shadows */
+    --brutal-border: 3px;
+    --brutal-shadow: 6px;
+    /* the ramp's yellow (RAMP[4]), the loudest flat colour on the page */
+    --brutal-accent: #d8c95a;
+  }
+
+  ::selection {
+    background-color: var(--brutal-accent);
+    color: #000;
   }
 
   * {
@@ -560,7 +571,6 @@ const ogImageAlt = "I'm Harry, written above a contour-lined render of the moon.
   .page-scrollbar-handle {
     position: relative;
     width: 100%;
-    border-radius: 10px;
     background-color: #fff;
     pointer-events: auto;
     touch-action: none;

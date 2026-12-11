@@ -16,8 +16,8 @@ const parts = dates.map((value) => {
 ---
 
 <li class="exp-job">
-  <h3 class="text-2xl font-bold md:text-4xl">{company}</h3>
-  <p class="mt-2 text-sm md:text-base">
+  <h3 class="text-2xl font-bold uppercase md:text-4xl">{company}</h3>
+  <p class="exp-dates mt-3 text-sm md:text-base">
     {parts.map(({ datetime, label }, i) => (
       <>
         {i > 0 && ' - '}
@@ -33,6 +33,36 @@ const parts = dates.map((value) => {
 </li>
 
 <style>
+  /* a hard-edged card in the page's ink, which follows the theme as it flips */
+  .exp-job {
+    width: fit-content;
+    max-width: 100%;
+    padding: 1.25rem;
+    border: var(--brutal-border) solid currentColor;
+    background-color: var(--theme-bg, #000);
+    box-shadow: var(--brutal-shadow) var(--brutal-shadow) 0 currentColor;
+    transition: background-color 0.6s ease;
+  }
+
+  @media (width >= 48rem) {
+    .exp-job {
+      padding: 2rem;
+      box-shadow: 10px 10px 0 currentColor;
+    }
+  }
+
+  /* the dates as an inverted label */
+  .exp-dates {
+    display: inline-block;
+    padding: 0.15rem 0.5rem;
+    font-weight: 700;
+    color: var(--theme-bg, #000);
+    background-color: var(--theme-fg, currentColor);
+    transition:
+      color 0.6s ease,
+      background-color 0.6s ease;
+  }
+
   /* hidden with opacity, not visibility, so screen readers still reach jobs that haven't been revealed yet;
      without a script or with reduced motion there is no reveal, so they stay visible */
   @media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
