@@ -8,26 +8,13 @@ import {
 } from './heightmap';
 import { createTopoMaterial } from './topo-material';
 
-export type { HeightMeta };
-
-type Vec3 = [number, number, number];
-type Quat = [number, number, number, number];
-
-/** A starting camera and planet pose, as copied with the "Copy scene" button in the solar-heightmap sandbox. */
-export interface SceneState {
-  distanceKm: number;
-  /** Keep the camera where the scene put it instead of easing back to the default framing. */
-  freeCam: boolean;
-  camera: { position: Vec3; quaternion: Quat };
-  planet: { quaternion: Quat };
-}
-
-export interface PlanetBody {
+interface PlanetBody {
   /** Also the query param that forces a quality, e.g. `?moon=full` or `?moon=lite`. */
-  name: string;
+  name: 'moon';
   exaggeration: number;
   contourIntervalKm: number;
-  colorUrl?: string;
+  colorUrl: string;
+  backdrop: (camera: THREE.Camera) => THREE.Object3D;
   lite: { meta: HeightMeta; url: string };
   full: { meta: HeightMeta; url: string };
 }
@@ -39,34 +26,17 @@ const THROUGHPUT_KEY = 'planet:mbps';
 const UPGRADE_MIN_PIXELS = 1024;
 
 const MESH = { cols: 1024, rows: 512 };
-// a quarter of the triangles for phones; the contours come from the height texture, so only the silhouette coarsens
-const MOBILE_MESH = { cols: 512, rows: 256 };
+const MOBILE_MESH = { cols: 128, rows: 64 };
 
 const CAMERA_HOME = new THREE.Vector3(0, 1.05, 1.4);
 const CAMERA_TARGET = new THREE.Vector3(0, 0.95, 0);
-const MIN_RADIUS = 1.25;
-const MAX_RADIUS = 6;
-const RETURN_RATE = 4;
+const CAMERA_DISTANCE_KM = 1300;
 const AUTO_SPIN = 0.02;
 const DRAG_SPEED = Math.PI;
 const SPIN_DAMPING = 3;
 const UPGRADE_FADE_SECONDS = 2;
 
-export interface PlanetOptions {
-  heatmap?: boolean;
-  material?: boolean;
-  backdrop?: (home: THREE.Camera) => THREE.Object3D;
-  distanceKm?: number;
-  scene?: SceneState;
-  autoSpin?: boolean;
-  /** Freezes the auto spin and the contour flow; dragging still turns the planet. */
-  paused?: boolean;
-}
-
-export interface Planet {
-  setHeatmap(enabled: boolean): void;
-  setMaterial(enabled: boolean): void;
-  setDistance(km: number): void;
+interface Planet {
   setScroll(progress: number): void;
   setPaused(paused: boolean): void;
   /** Resolves once the first heightmap is on screen. */
@@ -85,7 +55,6 @@ async function fetchBytes(url: string) {
 }
 
 function shouldUpgrade(mbps: number, cached: boolean, qualityOverride: string | null) {
-  if (qualityOverride === 'full') return true;
   if (qualityOverride === 'lite') return false;
   const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } })
     .connection;
@@ -144,13 +113,8 @@ export async function loadHeightmap(
 
   // Half floats are filterable, which lets the shader read its smooth height in 4 filtered taps instead of 16. The
   // map wraps around the planet left to right, and stops at the poles.
-  const heightTexture = new THREE.DataTexture(
-    built.heights,
-    built.width,
-    built.height,
-    THREE.RedFormat,
-    THREE.HalfFloatType
-  );
+  const { data, width, height } = built.mipmaps[0];
+  const heightTexture = new THREE.DataTexture(data, width, height, THREE.RedFormat, THREE.HalfFloatType);
   heightTexture.magFilter = THREE.LinearFilter;
   // Built in the worker: GPUs can't be relied on to generate mips for half floats themselves. Anisotropic filtering
   // keeps the edge-on limb from blurring more than it needs to.
@@ -171,27 +135,17 @@ export async function loadHeightmap(
   return { geometry, heightTexture };
 }
 
-export function createPlanet(
-  canvas: HTMLCanvasElement,
-  body: PlanetBody,
-  {
-    heatmap = true,
-    material = false,
-    distanceKm = 1300,
-    scene: start,
-    backdrop: createBackdrop,
-    autoSpin = true,
-    paused = false,
-  }: PlanetOptions = {}
-): Planet {
+export function createPlanet(canvas: HTMLCanvasElement, body: PlanetBody): Planet {
+  let paused = false;
   const { meta: fullMeta, url: fullUrl } = body.full;
   const { meta: liteMeta, url: liteUrl } = body.lite;
   const qualityOverride = new URLSearchParams(location.search).get(body.name);
 
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-  // reduce the pixel density if on mobile :(
-  const coarsePointer = window.matchMedia('(pointer: coarse)').matches;
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, coarsePointer ? 1.5 : 2));
+  const mobile = matchMedia('(pointer: coarse)').matches;
+  const exaggeration = mobile ? 0 : body.exaggeration;
+  const contourInterval = mobile ? body.contourIntervalKm * 2 : body.contourIntervalKm;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, mobile ? 1.25 : 2));
   // checking each shader for errors makes the main thread wait for the GPU to finish compiling it
   renderer.debug.checkShaderErrors = import.meta.env.DEV;
   const gl = renderer.getContext();
@@ -203,53 +157,23 @@ export function createPlanet(
   const planet = new THREE.Group();
   scene.add(planet);
 
-  const homeDirection = CAMERA_HOME.clone().normalize();
-  const homeDistance = CAMERA_HOME.length();
-  const homePosition = new THREE.Vector3();
-  const homeQuaternion = new THREE.Quaternion();
-  const aim = new THREE.Vector3();
-  const pose = new THREE.Camera();
+  camera.position.copy(CAMERA_HOME).setLength(1 + CAMERA_DISTANCE_KM / fullMeta.radiusKm);
+  camera.lookAt(CAMERA_TARGET);
+  const restPose = camera.quaternion.clone();
+  const right = new THREE.Vector3(1, 0, 0).applyQuaternion(restPose);
+  const up = new THREE.Vector3(0, 1, 0).applyQuaternion(restPose);
 
-  let freeCam = false;
-  const setDistance = (km: number) => {
-    const distance = THREE.MathUtils.clamp(1 + km / fullMeta.radiusKm, MIN_RADIUS, MAX_RADIUS);
-    if (freeCam) {
-      homePosition.setLength(distance);
-      return;
-    }
-    const t = THREE.MathUtils.clamp((distance - homeDistance) / (MAX_RADIUS - homeDistance), 0, 1);
-    homePosition.copy(homeDirection).multiplyScalar(distance);
-    aim.lerpVectors(CAMERA_TARGET, new THREE.Vector3(), t);
-    pose.position.copy(homePosition);
-    pose.lookAt(aim);
-    homeQuaternion.copy(pose.quaternion);
-  };
-  setDistance(start?.distanceKm ?? distanceKm);
-  if (start) {
-    freeCam = start.freeCam;
-    if (freeCam) {
-      homePosition.fromArray(start.camera.position);
-      homeQuaternion.fromArray(start.camera.quaternion);
-    }
-    planet.quaternion.fromArray(start.planet.quaternion);
-  } else {
-    // Put the poles on the horizontal axis, outside the visible lunar cap.
-    // Start over the cratered far side and keep the original downward drift.
-    planet.rotateZ(-Math.PI / 2);
-    planet.rotateY(Math.PI / 2);
-  }
-  camera.position.copy(start ? new THREE.Vector3(...start.camera.position) : homePosition);
-  camera.quaternion.copy(start ? new THREE.Quaternion(...start.camera.quaternion) : homeQuaternion);
+  // The poles sit outside the visible lunar cap. Start over the cratered far side.
+  planet.rotateZ(-Math.PI / 2);
+  planet.rotateY(Math.PI / 2);
+  const backdrop = body.backdrop(camera);
+  scene.add(backdrop);
 
-  let backdrop: THREE.Object3D | undefined;
-  if (createBackdrop) {
-    const home = new THREE.Camera();
-    home.position.copy(homePosition);
-    home.quaternion.copy(homeQuaternion);
-    backdrop = createBackdrop(home);
-    scene.add(backdrop);
-  }
-
+  // The camera only tilts, so the Moon's lower edge in the resting view is fixed.
+  const radius = 1 + (fullMeta.maxKm / fullMeta.radiusKm) * exaggeration;
+  const centre = camera.position.clone().negate().applyQuaternion(restPose.clone().invert());
+  const lowestAngle = Math.atan2(centre.y, -centre.z) - Math.asin(radius / centre.length());
+  let scrollProgress = 0;
   let topAngle = 0;
   const resize = () => {
     const { clientWidth, clientHeight } = canvas;
@@ -299,25 +223,6 @@ export function createPlanet(
   canvas.addEventListener('pointerup', onPointerUp);
   canvas.addEventListener('pointercancel', onPointerUp);
 
-  // Both heightmaps share the full map's height range so colours and framing don't jump on upgrade.
-  const planetRadius = 1 + (fullMeta.maxKm / fullMeta.radiusKm) * body.exaggeration;
-  const centerInView = new THREE.Vector3();
-  const restPose = new THREE.Quaternion();
-  let scrollProgress = 0;
-  const scrollTilt = () => {
-    if (scrollProgress <= 0) return 0;
-    camera.updateMatrixWorld();
-    centerInView.set(0, 0, 0).applyMatrix4(camera.matrixWorldInverse);
-    const reach = Math.hypot(centerInView.y, centerInView.z);
-    if (reach <= planetRadius) return 0;
-    const facing = Math.atan2(centerInView.z, centerInView.y);
-    const spread = Math.acos(planetRadius / reach);
-    const lowestAngle = Math.atan(Math.min(Math.tan(facing + spread), Math.tan(facing - spread)));
-    return scrollProgress * (lowestAngle - topAngle);
-  };
-
-  const right = new THREE.Vector3();
-  const up = new THREE.Vector3();
   const timer = new THREE.Timer();
   // only advances while playing, so the contours pick up where they stopped
   let flowSeconds = 0;
@@ -325,12 +230,6 @@ export function createPlanet(
     timer.update(time);
     const dt = Math.min(timer.getDelta(), 0.1);
     if (!paused) flowSeconds += dt;
-    const ease = 1 - Math.exp(-RETURN_RATE * dt);
-    camera.position.lerp(homePosition, ease);
-    camera.quaternion.slerp(homeQuaternion, ease);
-    right.set(1, 0, 0).applyQuaternion(camera.quaternion);
-    up.set(0, 1, 0).applyQuaternion(camera.quaternion);
-
     if (dragPointer !== null) {
       const scale = DRAG_SPEED / Math.max(canvas.clientHeight, 1);
       if (dt > 0)
@@ -341,7 +240,7 @@ export function createPlanet(
       spin.multiplyScalar(Math.exp(-SPIN_DAMPING * dt));
       planet.rotateOnWorldAxis(up, spin.x * dt);
       planet.rotateOnWorldAxis(right, spin.y * dt);
-      if (autoSpin && !paused) planet.rotateY(AUTO_SPIN * dt);
+      if (!paused) planet.rotateY(AUTO_SPIN * dt);
     }
     pendingX = 0;
     pendingY = 0;
@@ -355,24 +254,17 @@ export function createPlanet(
     }
 
     // paused with nothing moving: the last frame is still on the canvas, so there's nothing to draw
-    const settled =
-      paused &&
-      dragPointer === null &&
-      !upgrade &&
-      spin.lengthSq() < 1e-8 &&
-      camera.position.distanceToSquared(homePosition) < 1e-10 &&
-      camera.quaternion.angleTo(homeQuaternion) < 1e-5;
+    const settled = paused && dragPointer === null && !upgrade && spin.lengthSq() < 1e-8;
     if (settled && !needsRender) return;
     needsRender = false;
 
     if (scrollProgress >= 1) return;
-    restPose.copy(camera.quaternion);
-    camera.rotateX(scrollTilt());
+    camera.quaternion.copy(restPose);
+    camera.rotateX(scrollProgress * (lowestAngle - topAngle));
     renderer.render(scene, camera);
     // Chrome only submits a canvas's GL work when it's composited, so a planet drawing behind opacity: 0 would
     // queue every frame (and its first uploads) for the GPU to chew through the moment it fades in.
     gl.flush();
-    camera.quaternion.copy(restPose);
   };
 
   // Only animate while the canvas is on screen, so a planet further down the page costs nothing until reached.
@@ -392,7 +284,8 @@ export function createPlanet(
 
   // fetched bytes to a mesh, in the worker; null if the planet was disposed while it worked
   const load = async (bytes: Uint8Array<ArrayBuffer>, meta: HeightMeta) => {
-    const built = await loadHeightmap(bytes, meta, body.exaggeration, coarsePointer ? MOBILE_MESH : MESH);
+    const built = await loadHeightmap(bytes, meta, exaggeration, mobile ? MOBILE_MESH : MESH);
+    if (mobile) built.heightTexture.anisotropy = 1;
     if (!disposed) return built;
     built.geometry.dispose();
     built.heightTexture.dispose();
@@ -405,10 +298,9 @@ export function createPlanet(
       heightTexture = built.heightTexture;
       const created = new THREE.Mesh(
         built.geometry,
-        createTopoMaterial(heightTexture, fullMeta.minKm, fullMeta.maxKm, heatmap, body.contourIntervalKm)
+        createTopoMaterial(heightTexture, fullMeta.minKm, fullMeta.maxKm, contourInterval, body.name)
       );
       mesh = created;
-      mesh.material.setMaterial(material);
       if (colorMap) mesh.material.setColorMap(colorMap);
       // compile the shaders off the main thread where the browser can (KHR_parallel_shader_compile) before the mesh
       // goes on screen, instead of stalling the first frame that draws it
@@ -443,76 +335,51 @@ export function createPlanet(
     previous.heightTexture?.dispose();
   };
 
-  // Loads alongside the heights; until it lands the contours keep the heat map or grey ramp.
-  if (body.colorUrl) {
-    new THREE.TextureLoader().loadAsync(body.colorUrl).then((texture) => {
-      if (disposed) return texture.dispose();
-      texture.colorSpace = THREE.SRGBColorSpace;
-      // Row 0 is the north pole, matching gridUv.y = 0.
-      texture.flipY = false;
-      texture.wrapS = THREE.RepeatWrapping;
-      texture.anisotropy = 4;
-      colorMap = texture;
-      mesh?.material.setColorMap(texture);
-      needsRender = true;
-    });
-  }
+  // The elevation ramp colours the Moon until the mosaic arrives.
+  new THREE.TextureLoader().loadAsync(body.colorUrl).then((texture) => {
+    if (disposed) return texture.dispose();
+    texture.colorSpace = THREE.SRGBColorSpace;
+    // Row 0 is the north pole, matching gridUv.y = 0.
+    texture.flipY = false;
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.anisotropy = mobile ? 1 : 4;
+    colorMap = texture;
+    mesh?.material.setColorMap(texture);
+    needsRender = true;
+  });
 
-  let markReady = () => {};
-  const ready = new Promise<void>((resolve) => (markReady = resolve));
+  const loadFull = async () => {
+    const { bytes } = await fetchBytes(fullUrl);
+    if (disposed) return;
+    const full = await load(bytes, fullMeta);
+    if (full) await showHeights(full);
+  };
 
-  (async () => {
-    if (qualityOverride === 'full') {
-      const full = await load((await fetchBytes(fullUrl)).bytes, fullMeta);
-      if (full) await showHeights(full);
-      markReady();
-      return;
-    }
+  const loadLite = async () => {
     const lite = await fetchBytes(liteUrl);
     if (disposed) return;
-    const liteBuilt = await load(lite.bytes, liteMeta);
-    if (!liteBuilt) return;
-    await showHeights(liteBuilt);
-    markReady();
+    const built = await load(lite.bytes, liteMeta);
+    if (!built) return;
+    await showHeights(built);
     if (disposed || !shouldUpgrade(lite.mbps, lite.cached, qualityOverride)) return;
-    // touch devices and tiny canvases keep the lite map (unless forced with ?moon=full): the 6.8 MB download and the
-    // 17 MB height texture cost more there than the extra detail is worth
-    if (qualityOverride !== 'full' && (coarsePointer || renderer.domElement.width < UPGRADE_MIN_PIXELS)) return;
-    // the upgrade is a big download and decode, so it waits until the page has settled
-    await new Promise((resolve) =>
-      'requestIdleCallback' in window ? requestIdleCallback(resolve, { timeout: 4000 }) : setTimeout(resolve, 1000)
-    );
-    if (disposed) return;
-    const full = await fetchBytes(fullUrl);
-    if (disposed) return;
-    const fullBuilt = await load(full.bytes, fullMeta);
-    if (fullBuilt) showHeights(fullBuilt);
-  })();
+    if (mobile || canvas.width < UPGRADE_MIN_PIXELS) return;
+
+    // The full map loads in the background. The introduction only waits for the first map.
+    const upgradeWhenIdle = () => {
+      if (!disposed) void loadFull();
+    };
+    if ('requestIdleCallback' in window) requestIdleCallback(upgradeWhenIdle, { timeout: 4000 });
+    else setTimeout(upgradeWhenIdle, 1000);
+  };
 
   return {
-    setHeatmap(enabled) {
-      heatmap = enabled;
-      mesh?.material.setHeatmap(enabled);
-      needsRender = true;
-    },
-    setMaterial(enabled) {
-      material = enabled;
-      mesh?.material.setMaterial(enabled);
-      needsRender = true;
-    },
-    setDistance(km) {
-      setDistance(km);
-      needsRender = true;
-    },
-    ready,
+    ready: qualityOverride === 'full' ? loadFull() : loadLite(),
     setScroll(progress) {
       scrollProgress = THREE.MathUtils.clamp(progress, 0, 1);
       // Let the distant Earth recede before its dark side crosses the white lettering.
-      if (backdrop) {
-        const scale = 1 - THREE.MathUtils.smoothstep(scrollProgress, 0, 0.065);
-        backdrop.visible = scale > 0;
-        backdrop.scale.setScalar(scale);
-      }
+      const scale = 1 - THREE.MathUtils.smoothstep(scrollProgress, 0, 0.065);
+      backdrop.visible = scale > 0;
+      backdrop.scale.setScalar(scale);
       needsRender = true;
     },
     setPaused(value) {
@@ -534,7 +401,7 @@ export function createPlanet(
       colorMap?.dispose();
       upgrade?.geometry.dispose();
       upgrade?.heightTexture.dispose();
-      backdrop?.traverse((object) => {
+      backdrop.traverse((object) => {
         if (!(object instanceof THREE.Mesh)) return;
         object.geometry.dispose();
         object.material.dispose();

@@ -406,7 +406,7 @@ const buttonColor = RAMP[4];
   import type { Mark } from '../../data/marks';
   import type { Globe, Readout } from '../../three/globe';
   import { onAnimationsPaused } from '../../utils/animations';
-  import { prefersReducedMotion } from '../../utils/motion';
+  import { prefersReducedMotion, scrollScrub } from '../../utils/motion';
 
   gsap.registerPlugin(ScrollTrigger);
 
@@ -526,11 +526,11 @@ const buttonColor = RAMP[4];
           xPercent: 0,
           opacity: 1,
           ease: 'power2.out',
-          scrollTrigger: { trigger: root, start: 'top bottom', end: 'top 20%', scrub: true },
+          scrollTrigger: { trigger: root, start: 'top bottom', end: 'top 20%', scrub: scrollScrub() },
         }
       );
 
-    // the globe's code and border data only load as the section gets close
+    // the globe's code and height data only load as the section gets close
     let globe: Globe | undefined;
     // rejects if the globe's code fails to load (say a stale chunk after a deploy), so a hello errors, not hangs
     const loading = new Promise<Globe>((resolve, reject) => {
@@ -567,35 +567,6 @@ const buttonColor = RAMP[4];
           if (!fetched || hello.count > fetched.count) merged.set(hello.id, hello);
         }
         hellos = [...merged.values()];
-        // TEMP: dev-only test satellites near the poles, to check heights and labels aren't cut off
-        if (import.meta.env.DEV) {
-          const test = (
-            city: string,
-            country: string,
-            lat: number,
-            lon: number,
-            name: string,
-            organisation: string | null = null
-          ): Mark => ({
-            id: `test:${city}:${name}`,
-            type: 'display',
-            city,
-            country,
-            lat,
-            lon,
-            count: 1,
-            name,
-            organisation,
-          });
-          hellos.push(
-            test('Longyearbyen', 'NO', 78.22, 15.65, 'Polar Pat', 'Svalbard Co'),
-            test('Tromsø', 'NO', 69.65, 18.96, 'Northern Nat'),
-            test('Reykjavík', 'IS', 64.15, -21.94, 'Ice Ida', 'Geyser Ltd'),
-            test('Nuuk', 'GL', 64.18, -51.72, 'Greenland Gus'),
-            test('McMurdo', 'AQ', -77.85, 166.67, 'Southern Sam', 'Antarctic Lab'),
-            test('Ushuaia', 'AR', -54.8, -68.3, 'Cape Cam')
-          );
-        }
         describe();
         // wait until the globe is on screen so the spikes grow in while someone's looking
         ScrollTrigger.create({ trigger: root, start: 'top 40%', once: true, onEnter: () => globe.setHellos(hellos) });

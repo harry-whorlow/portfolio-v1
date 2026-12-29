@@ -28,11 +28,7 @@ export interface BuiltHeightmap {
   position: Float32Array<ArrayBuffer>;
   gridUv: Float32Array<ArrayBuffer>;
   index: Uint32Array<ArrayBuffer>;
-  /** Heights in km as half floats, `width` by `height`, for a filterable RedFormat HalfFloatType texture. */
-  heights: Uint16Array<ArrayBuffer>;
-  width: number;
-  height: number;
-  /** The full mip chain, level 0 (`heights`) down to 1x1, each level box-filtered from the one above. */
+  /** Heights in km as half floats, from the full grid down to 1x1. */
   mipmaps: { data: Uint16Array<ArrayBuffer>; width: number; height: number }[];
 }
 
@@ -50,27 +46,17 @@ function unpackHeights(bytes: Uint8Array, meta: HeightMeta) {
   const count = bytes.length / 2;
   const stride = meta.cols + 1;
   const heights = new Int16Array(count);
-  if (meta.format === 'int16le-grad-zigzag-split-gzip') {
-    const delta = (i: number) => {
-      const z = bytes[i] | (bytes[count + i] << 8);
-      return (z >>> 1) ^ -(z & 1);
-    };
-    heights[0] = delta(0);
-    for (let i = 1; i < stride; i++) heights[i] = heights[i - 1] + delta(i);
-    for (let row = stride; row < count; row += stride) {
-      heights[row] = heights[row - stride] + delta(row);
-      for (let i = row + 1; i < row + stride; i++)
-        heights[i] = heights[i - 1] + heights[i - stride] - heights[i - stride - 1] + delta(i);
-    }
-    return heights;
-  }
-  // the older row-delta format: each value is the difference from its left neighbour
-  for (let row = 0; row < count; row += stride) {
-    let prev = 0;
-    for (let i = row; i < row + stride; i++) {
-      heights[i] = prev + (bytes[i] | (bytes[count + i] << 8));
-      prev = heights[i];
-    }
+  if (meta.format !== 'int16le-grad-zigzag-split-gzip') throw new Error(`Unsupported heightmap: ${meta.format}`);
+  const delta = (i: number) => {
+    const z = bytes[i] | (bytes[count + i] << 8);
+    return (z >>> 1) ^ -(z & 1);
+  };
+  heights[0] = delta(0);
+  for (let i = 1; i < stride; i++) heights[i] = heights[i - 1] + delta(i);
+  for (let row = stride; row < count; row += stride) {
+    heights[row] = heights[row - stride] + delta(row);
+    for (let i = row + 1; i < row + stride; i++)
+      heights[i] = heights[i - 1] + heights[i - stride] - heights[i - stride - 1] + delta(i);
   }
   return heights;
 }
@@ -107,7 +93,6 @@ export async function buildHeightmap({ bytes, meta, exaggeration, mesh }: Height
     for (let c = 0; c < width; c++) km[r * width + c] = raw[r * stride + c] * kmPerUnit;
   }
   const mipmaps = buildMipmaps(km, width, height);
-  const heights = mipmaps[0].data;
 
   const { cols, rows } = mesh;
   const count = (cols + 1) * (rows + 1);
@@ -153,7 +138,7 @@ export async function buildHeightmap({ bytes, meta, exaggeration, mesh }: Height
     }
   }
 
-  return { position, gridUv, index, heights, width, height, mipmaps };
+  return { position, gridUv, index, mipmaps };
 }
 
 const toHalves = (values: Float32Array) => {

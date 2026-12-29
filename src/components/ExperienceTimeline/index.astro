@@ -112,7 +112,7 @@ const letters = ['E', 'x', 'p'].map((char, i) => ({ char, color: colors[i] }));
   import gsap from 'gsap';
   import ScrollTrigger from 'gsap/ScrollTrigger';
 
-  import { prefersReducedMotion } from '../../utils/motion';
+  import { prefersReducedMotion, scrollScrub } from '../../utils/motion';
 
   gsap.registerPlugin(ScrollTrigger);
 
@@ -224,16 +224,17 @@ const letters = ['E', 'x', 'p'].map((char, i) => ({ char, color: colors[i] }));
     render(0);
     ScrollTrigger.addEventListener('refreshInit', layout);
 
+    const draw = { progress: 0 };
     ScrollTrigger.create({
+      animation: gsap.to(draw, { progress: 1, ease: 'none', onUpdate: () => render(draw.progress * end) }),
+      scrub: scrollScrub(),
       trigger: root,
       start: () => `top+=${startY - FILL} ${REVEAL_AT}`,
       end: () => `top+=${startY - FILL + end} ${REVEAL_AT}`,
-      invalidateOnRefresh: true,
       // lets the page react once every line has reached the left edge
       onLeave: () => root.dispatchEvent(new CustomEvent('experience:drawn', { bubbles: true })),
       onEnterBack: () => root.dispatchEvent(new CustomEvent('experience:undrawn', { bubbles: true })),
-      onUpdate: (self) => render(self.progress * (self.end - self.start)),
-      onRefresh: (self) => render(self.progress * (self.end - self.start)),
+      onRefresh: (self) => render(self.progress * end),
     });
 
     // with reduced motion the jobs are never hidden (see Job.astro), so there's nothing to reveal

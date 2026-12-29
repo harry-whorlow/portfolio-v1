@@ -6,8 +6,6 @@ const CONTOUR_FLOW_SECONDS = 24;
 const FILL_COLOR = '#090b10';
 
 export interface TopoMaterial extends THREE.MeshBasicMaterial {
-  setHeatmap(enabled: boolean): void;
-  setMaterial(enabled: boolean): void;
   setColorMap(colorMap: THREE.Texture): void;
   setNextHeightMap(heightMap: THREE.DataTexture): void;
   setBlend(t: number): void;
@@ -19,10 +17,8 @@ export function createTopoMaterial(
   heightMap: THREE.DataTexture,
   minKm: number,
   maxKm: number,
-  heatmap: boolean,
-  contourIntervalKm = 0.25,
-  // pins the thick line to sea level instead of letting it flow every MAJOR_EVERY intervals, to outline the land
-  coastline = false
+  contourIntervalKm: number,
+  body: 'earth' | 'moon'
 ): TopoMaterial {
   const uniforms = {
     uHeightMap: { value: heightMap },
@@ -33,12 +29,10 @@ export function createTopoMaterial(
     uContourInterval: { value: contourIntervalKm },
     uContourShift: { value: 0 },
     uRamp: { value: RAMP.map((hex) => new THREE.Color(hex)) },
-    uHeatmap: { value: heatmap },
     uColorMap: { value: null as THREE.Texture | null },
     uHasColorMap: { value: false },
-    uMaterial: { value: false },
     uFillColor: { value: new THREE.Color(FILL_COLOR) },
-    uCoastline: { value: coastline },
+    uCoastline: { value: body === 'earth' },
   };
 
   const material = new THREE.MeshBasicMaterial() as TopoMaterial;
@@ -69,10 +63,8 @@ export function createTopoMaterial(
         uniform float uContourInterval;
         uniform float uContourShift;
         uniform vec3 uRamp[RAMP_SIZE];
-        uniform bool uHeatmap;
         uniform sampler2D uColorMap;
         uniform bool uHasColorMap;
-        uniform bool uMaterial;
         uniform vec3 uFillColor;
         uniform bool uCoastline;
         varying vec2 vGridUv;
@@ -164,9 +156,9 @@ export function createTopoMaterial(
         float vHeight = terrain.x;
         float slope = length(terrain.yz);
         float heightT = clamp((vHeight - uMinKm) / (uMaxKm - uMinKm), 0.0, 1.0);
-        vec3 baseColor = uHeatmap ? ramp(heightT) : vec3(1.0);
-        vec3 minorColor = uHeatmap ? baseColor : vec3(mix(0.15, 1.0, heightT));
-        if (uMaterial && uHasColorMap) {
+        vec3 baseColor = uCoastline ? vec3(1.0) : ramp(heightT);
+        vec3 minorColor = uCoastline ? vec3(mix(0.15, 1.0, heightT)) : baseColor;
+        if (uHasColorMap) {
           // Hue from the true-colour mosaic, lightness from height (as on the grey ramp).
           vec3 surfaceColor = texture(uColorMap, vGridUv).rgb;
           float luma = dot(surfaceColor, vec3(0.2126, 0.7152, 0.0722));
@@ -183,14 +175,6 @@ export function createTopoMaterial(
         outgoingLight = mix(outgoingLight, baseColor, majorLine);
         #include <opaque_fragment>`
       );
-  };
-
-  material.setHeatmap = (enabled) => {
-    uniforms.uHeatmap.value = enabled;
-  };
-
-  material.setMaterial = (enabled) => {
-    uniforms.uMaterial.value = enabled;
   };
 
   material.setColorMap = (colorMap) => {

@@ -21,8 +21,6 @@ const REST_PITCH = 0.35;
 const LAND_OFFSET = 0.3;
 const DRAG_SPEED = Math.PI;
 
-// the solar-heightmap sandbox's Earth: heat map and surface off, 1km contours with a fixed coastline, heights
-// exaggerated tenfold
 const EXAGGERATION = 10;
 const CONTOUR_KM = 1;
 // a lighter mesh than the moon's; the contours come from the height texture, so only the silhouette coarsens
@@ -74,11 +72,11 @@ const hashUnit = (text: string) => {
   return (hash >>> 0) / 4294967296;
 };
 
-const toVector = (lat: number, lon: number, radius = 1, target = new THREE.Vector3()) =>
-  target.set(
-    Math.cos(deg(lat)) * Math.sin(deg(lon)) * radius,
-    Math.sin(deg(lat)) * radius,
-    Math.cos(deg(lat)) * Math.cos(deg(lon)) * radius
+const toVector = (lat: number, lon: number) =>
+  new THREE.Vector3(
+    Math.cos(deg(lat)) * Math.sin(deg(lon)),
+    Math.sin(deg(lat)),
+    Math.cos(deg(lat)) * Math.cos(deg(lon))
   );
 
 // Relative to the busiest city, so the tallest marker is always the busiest. The square root keeps a city with one
@@ -130,7 +128,6 @@ interface Marker {
   /** Where the marker is drawn: home, nudged away from crowded neighbours. */
   normal: THREE.Vector3;
   group: THREE.Group;
-  material: THREE.MeshStandardMaterial;
   state: { grow: number; length: number };
   /** A `hello` mark: the diamond standing on the city. */
   diamond?: { lower: THREE.Mesh; upper: THREE.Mesh };
@@ -154,7 +151,7 @@ function createMarker(hello: Mark, color: string): Marker {
   group.position.copy(normal);
   group.quaternion.setFromUnitVectors(UP, normal);
 
-  const marker: Marker = { hello, color, home: normal.clone(), normal, group, material, state: { grow: 0, length: 0 } };
+  const marker: Marker = { hello, color, home: normal.clone(), normal, group, state: { grow: 0, length: 0 } };
 
   if (hello.type === 'display') {
     const craft = createSatellite(material);
@@ -277,7 +274,7 @@ export interface Readout {
   y: number;
 }
 
-export interface GlobeOptions {
+interface GlobeOptions {
   reducedMotion?: boolean;
   /**
    * How much of the globe's width the canvas shows, from its left edge. 0.5 draws only the left half, for a globe
@@ -352,7 +349,7 @@ export function createGlobe(
         return;
       }
       heightTexture = built.heightTexture;
-      const material = createTopoMaterial(heightTexture, heightMeta.minKm, heightMeta.maxKm, false, CONTOUR_KM, true);
+      const material = createTopoMaterial(heightTexture, heightMeta.minKm, heightMeta.maxKm, CONTOUR_KM, 'earth');
       surface = new THREE.Mesh(built.geometry, material);
       globe.add(surface);
       needsRender = true;
@@ -572,7 +569,7 @@ export function createGlobe(
     });
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.94, 1, 48), material);
     ring.position.copy(at).multiplyScalar(1.003);
-    ring.quaternion.setFromUnitVectors(FORWARD, at.clone().normalize());
+    ring.quaternion.setFromUnitVectors(FORWARD, at);
     ring.scale.setScalar(0.01);
     impacts.add(ring);
     gsap.to(ring.scale, { x: 0.12, y: 0.12, z: 0.12, duration: 1.1, ease: 'power2.out' });
@@ -675,14 +672,17 @@ export function createGlobe(
   };
 
   // only the diamonds are sized by their hellos
-  const diamonds = () => [...markers.values()].filter((marker) => marker.diamond);
-  const maxCount = () => Math.max(1, ...diamonds().map((marker) => marker.hello.count));
+  const maxCount = () => {
+    let max = 1;
+    for (const marker of markers.values()) if (marker.diamond) max = Math.max(max, marker.hello.count);
+    return max;
+  };
 
   // eases every grown marker (bar one that's busy growing) to its length against the current busiest city
-  const restretch = (except?: Marker) => {
+  const restretch = (except: Marker) => {
     const max = maxCount();
-    for (const marker of diamonds()) {
-      if (marker === except || marker.state.grow === 0) continue;
+    for (const marker of markers.values()) {
+      if (!marker.diamond || marker === except || marker.state.grow === 0) continue;
       const length = markerLength(marker.hello.count, max);
       if (Math.abs(length - marker.state.length) < 1e-4) continue;
       if (reducedMotion) {
@@ -743,10 +743,8 @@ export function createGlobe(
 
       // where the city will be once the spin settles, so the comet can be aimed before it gets there
       const target = marker.normal.clone().applyQuaternion(poseQuaternion(yaw, pitch));
-      const start = COMET_START.clone();
-      const control = start.clone().add(target).multiplyScalar(0.5).addScaledVector(target, 1.4);
-      bezier.v0.copy(start);
-      bezier.v1.copy(control);
+      bezier.v0.copy(COMET_START);
+      bezier.v1.copy(COMET_START).add(target).multiplyScalar(0.5).addScaledVector(target, 1.4);
       bezier.v2.copy(target);
       comet.material.uniforms.uColor.value.set(marker.color);
 

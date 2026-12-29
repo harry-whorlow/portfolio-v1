@@ -97,6 +97,7 @@ const paint = (material: THREE.ShaderMaterial, color: string) =>
   (material.uniforms.color.value as THREE.Color).set(color);
 
 export const createGraph = (canvas: HTMLCanvasElement, { weeks, colors, onHover, onRender }: GraphOptions) => {
+  const mobile = matchMedia('(pointer: coarse)').matches;
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
   // checking each shader for errors makes the main thread wait for the GPU to finish compiling it
   renderer.debug.checkShaderErrors = import.meta.env.DEV;
@@ -108,7 +109,7 @@ export const createGraph = (canvas: HTMLCanvasElement, { weeks, colors, onHover,
   const grid = new THREE.Group();
   scene.add(grid);
 
-  const rounded = new RoundedBoxGeometry(CELL, CAP_HEIGHT, CELL, ROUNDING_SEGMENTS, RADIUS).translate(
+  const rounded = new RoundedBoxGeometry(CELL, CAP_HEIGHT, CELL, mobile ? 1 : ROUNDING_SEGMENTS, RADIUS).translate(
     0,
     CAP_HEIGHT / 2,
     0
@@ -188,6 +189,7 @@ export const createGraph = (canvas: HTMLCanvasElement, { weeks, colors, onHover,
   let paused = false;
   let visible = false;
   let dirty = true;
+  let labelsDirty = true;
   let frame = 0;
   let last = 0;
   let transitioning = false;
@@ -232,9 +234,8 @@ export const createGraph = (canvas: HTMLCanvasElement, { weeks, colors, onHover,
       mesh.geometry.getAttribute('barHeight').needsUpdate = true;
     }
     picker.count = bars.length;
-    picker.instanceMatrix.needsUpdate = true;
-    picker.computeBoundingSphere();
-    dirty = true;
+    // Three recomputes this on the next raycast. The invisible picker never draws.
+    picker.boundingSphere = null;
   };
 
   const current = () => {
@@ -251,7 +252,7 @@ export const createGraph = (canvas: HTMLCanvasElement, { weeks, colors, onHover,
   const resize = () => {
     const { clientWidth: width, clientHeight: height } = canvas;
     if (!width || !height) return;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobile ? 1.5 : 2));
     renderer.setSize(width, height, false);
     const framed = height / (1 - CROP_TOP - CROP_BOTTOM);
     camera.aspect = width / framed;
@@ -264,6 +265,7 @@ export const createGraph = (canvas: HTMLCanvasElement, { weeks, colors, onHover,
     camera.position.set(0, Math.sin(TILT) * distance, Math.cos(TILT) * distance);
     camera.lookAt(0, MAX_HEIGHT * 0.25, 0);
     camera.updateProjectionMatrix();
+    labelsDirty = true;
     dirty = true;
   };
 
@@ -297,7 +299,7 @@ export const createGraph = (canvas: HTMLCanvasElement, { weeks, colors, onHover,
       const b = Math.sin((to.z / PITCH) * WAVE_ACROSS - waveTime * WAVE_SPEED_ACROSS);
       lifts[i] = ((a + b + 2) / 4) * WAVE_LIFT * waveStrength;
     });
-    layout();
+    dirty = true;
   };
 
   const tick = (now: number) => {
@@ -308,14 +310,19 @@ export const createGraph = (canvas: HTMLCanvasElement, { weeks, colors, onHover,
     if (transitioning) {
       progress = clamp01((now - transitionStart) / (UPDATE_SECONDS * 1000));
       if (progress >= 1) transitioning = false;
-      layout();
+      dirty = true;
     }
 
     wave(dt);
 
     if (dirty) {
+      // Scroll, data changes and the ripple can all update in the same frame.
+      layout();
       renderer.render(scene, camera);
-      report();
+      if (labelsDirty) {
+        report();
+        labelsDirty = false;
+      }
       dirty = false;
     }
     schedule();
@@ -359,7 +366,6 @@ export const createGraph = (canvas: HTMLCanvasElement, { weeks, colors, onHover,
     }
   }).observe(canvas);
 
-  layout();
   resize();
 
   return {
@@ -368,7 +374,7 @@ export const createGraph = (canvas: HTMLCanvasElement, { weeks, colors, onHover,
       const next = clamp01(value);
       if (next === growth) return;
       growth = next;
-      layout();
+      dirty = true;
       schedule();
     },
     setData: (weeks: ContributionDay[][]) => {
@@ -383,7 +389,8 @@ export const createGraph = (canvas: HTMLCanvasElement, { weeks, colors, onHover,
         transitioning = true;
         transitionStart = performance.now();
       }
-      layout();
+      labelsDirty = true;
+      dirty = true;
       schedule();
     },
     setColors: (next: Pick<GraphColors, 'ink' | 'paper'>) => {
@@ -403,7 +410,7 @@ export const createGraph = (canvas: HTMLCanvasElement, { weeks, colors, onHover,
         waveStrength = 0;
         lifts.fill(0);
       }
-      layout();
+      dirty = true;
       schedule();
     },
   };

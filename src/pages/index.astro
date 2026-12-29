@@ -23,25 +23,27 @@ const progressColors = [RAMP[2], RAMP[4], RAMP[6]];
   <AnimationToggle slot="fixed" />
 
   <div class="theme" data-theme="dark">
-    <section
-      id="first-section"
-      aria-labelledby="hero-title"
-      class="first-section relative h-svh w-full overflow-hidden md:h-screen">
-      <div class="plot-grid hero-grid" aria-hidden="true"></div>
-      <div class="hero-copy pointer-events-none absolute top-0 left-0">
-        <FigureScale label="Fig. 01" />
-        <h1 id="hero-title" class="page-heading">
-          <span class="hero-word">I'm</span>{' '}<span class="hero-word"
-            >Harry<span class="hero-comma" style={`--comma-color: ${RAMP[6]}`}>,</span></span
-          >
-        </h1>
-        <p class="hero-intro">I build tools, teams, and occasionally climb stuff.</p>
-      </div>
+    <div class="intro-track">
+      <section
+        id="first-section"
+        aria-labelledby="hero-title"
+        class="first-section relative h-svh w-full overflow-hidden md:h-screen">
+        <div class="plot-grid hero-grid" aria-hidden="true"></div>
+        <div class="hero-copy pointer-events-none absolute top-0 left-0">
+          <FigureScale label="Fig. 01" />
+          <h1 id="hero-title" class="page-heading">
+            <span class="hero-word">I'm</span>{' '}<span class="hero-word"
+              >Harry<span class="hero-comma" style={`--comma-color: ${RAMP[6]}`}>,</span></span
+            >
+          </h1>
+          <p class="hero-intro">I build tools, teams, and occasionally climb stuff.</p>
+        </div>
 
-      <!-- after the copy, so the moon's terrain rises in front of the heading as the camera tilts -->
-      <canvas id="moon-canvas" class="absolute bottom-0 block w-full" aria-hidden="true"></canvas>
-      <HorizontalProgress colors={progressColors} />
-    </section>
+        <!-- after the copy, so the moon's terrain rises in front of the heading as the camera tilts -->
+        <canvas id="moon-canvas" class="absolute bottom-0 block w-full" aria-hidden="true"></canvas>
+        <HorizontalProgress colors={progressColors} />
+      </section>
+    </div>
 
     <div class="relative">
       <Boids hidden />
@@ -157,6 +159,17 @@ const progressColors = [RAMP[2], RAMP[4], RAMP[6]];
   </div>
 
   <style>
+    /* On touch screens the browser holds the hero in place during the swipe. */
+    .intro-track.sticky-intro {
+      height: calc(var(--hero-height, 100svh) * 2.5);
+    }
+
+    .sticky-intro .first-section {
+      position: sticky;
+      top: 0;
+      height: var(--hero-height, 100svh);
+    }
+
     .hero-grid {
       position: absolute;
       inset: 0;
@@ -320,13 +333,6 @@ const progressColors = [RAMP[2], RAMP[4], RAMP[6]];
       transition: color 0.6s ease;
     }
 
-    /* only hidden when a script is there to fade it back in */
-    @media (scripting: enabled) {
-      #fourth-section {
-        opacity: 0;
-      }
-    }
-
     .os-highlight {
       color: inherit;
       background-image: linear-gradient(var(--highlight-color), var(--highlight-color));
@@ -345,7 +351,7 @@ const progressColors = [RAMP[2], RAMP[4], RAMP[6]];
 
     import { createMoon } from '../three/moon';
     import { onAnimationsPaused } from '../utils/animations';
-    import { prefersReducedMotion } from '../utils/motion';
+    import { prefersReducedMotion, scrollScrub } from '../utils/motion';
     import { afterPageTransition, pageTransitioned } from '../utils/page-transition';
 
     gsap.registerPlugin(ScrollTrigger, ScrollToPlugin);
@@ -365,7 +371,7 @@ const progressColors = [RAMP[2], RAMP[4], RAMP[6]];
           const fadeIn = pageTransitioned() && !prefersReducedMotion();
           if (fadeIn) gsap.set(canvas, { opacity: 0 });
           moon = createMoon(canvas);
-          moon.setScroll(intro.scrollTrigger?.progress ?? 0);
+          moon.setScroll(intro.progress());
           onAnimationsPaused(moon.setPaused);
           if (fadeIn) moon.ready.then(() => gsap.to(canvas, { opacity: 1, duration: 0.8, ease: 'power2.out' }));
           return moon;
@@ -379,22 +385,40 @@ const progressColors = [RAMP[2], RAMP[4], RAMP[6]];
         boids?.dispatchEvent(new Event(value === 'dark' ? 'boids:hide' : 'boids:show'));
       };
 
-      // one scrubbed timeline drives the pin, so the copy, the bars and the theme flip can't drift apart
+      const track = document.querySelector<HTMLElement>('.intro-track')!;
+      const hero = document.querySelector<HTMLElement>('.first-section')!;
+      const sticky = matchMedia('(pointer: coarse)').matches;
+      if (sticky) {
+        track.classList.add('sticky-intro');
+        // Keep the canvas and its scroll distance stable when the browser toolbar
+        // moves. Remeasure on a width change, including rotation.
+        let width = 0;
+        const measureHero = () => {
+          if (width === innerWidth) return;
+          width = innerWidth;
+          track.style.removeProperty('--hero-height');
+          track.style.setProperty('--hero-height', `${hero.offsetHeight}px`);
+        };
+        measureHero();
+        ScrollTrigger.addEventListener('refreshInit', measureHero);
+      }
       const intro = gsap.timeline({
         defaults: { ease: 'none' },
         scrollTrigger: {
-          trigger: '.first-section',
+          trigger: sticky ? track : hero,
           start: 'top top',
-          end: '+=150%',
-          pin: true,
-          scrub: true,
+          end: sticky ? () => `+=${track.offsetHeight - hero.offsetHeight}` : '+=150%',
+          pin: !sticky,
+          // Measure the pin before the sections whose positions depend on its spacer.
+          refreshPriority: 1,
+          scrub: scrollScrub(),
           invalidateOnRefresh: true,
-          onUpdate: (self) => moon?.setScroll(self.progress),
-          // the last bar reaches the right edge exactly as the pin ends
           onLeave: () => setTheme('light'),
           onEnterBack: () => setTheme('dark'),
         },
       });
+      // Follow the same playhead as the bars, including frames between scroll events.
+      intro.eventCallback('onUpdate', () => moon?.setScroll(intro.progress()));
 
       // staggered so the bars arrive one after another, together spanning the whole pin
       intro.to('.progress-bar', { scaleX: 1, duration: 0.8, stagger: 0.1 }, 0);
@@ -404,16 +428,8 @@ const progressColors = [RAMP[2], RAMP[4], RAMP[6]];
       intro.to('.hero-copy', { opacity: 0, duration: 0.2 }, 0.32);
       if (!prefersReducedMotion()) intro.to('.hero-copy', { yPercent: -10, duration: 0.52 }, 0);
 
-      // once the experience lines reach the left edge, go back to dark and bring in the next section
-      const fourth = document.querySelector<HTMLElement>('#fourth-section')!;
-      document.addEventListener('experience:drawn', () => {
-        setTheme('dark');
-        gsap.to(fourth, { opacity: 1, duration: 0.6, overwrite: true });
-      });
-      document.addEventListener('experience:undrawn', () => {
-        setTheme('light');
-        gsap.to(fourth, { opacity: 0, duration: 0.6, overwrite: true });
-      });
+      document.addEventListener('experience:drawn', () => setTheme('dark'));
+      document.addEventListener('experience:undrawn', () => setTheme('light'));
 
       // the invite highlight fills on its own as it scrolls up through the screen
       if (prefersReducedMotion()) gsap.set('.os-highlight', { backgroundSize: '100% 100%' });
@@ -425,7 +441,7 @@ const progressColors = [RAMP[2], RAMP[4], RAMP[6]];
             trigger: '.os-highlight',
             start: 'top 75%',
             end: 'top 45%',
-            scrub: true,
+            scrub: scrollScrub(),
           },
         });
 

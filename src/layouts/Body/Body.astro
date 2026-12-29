@@ -374,7 +374,8 @@ const ogImageAlt = "I'm Harry, written above a contour-lined render of the moon.
   import { prefersReducedMotion } from '../../utils/motion';
   import { createPageScrollbar } from '../../utils/page-scrollbar';
 
-  createPageScrollbar();
+  // Keep the native scroll indicator in sync with touch momentum.
+  if (matchMedia('(pointer: fine)').matches) createPageScrollbar();
 
   gsap.registerPlugin(ScrollTrigger, ScrollSmoother);
 
@@ -586,7 +587,7 @@ const ogImageAlt = "I'm Harry, written above a contour-lined render of the moon.
 
   /* the native scrollbar can't blend with the page, so it's hidden for the one in utils/page-scrollbar.ts. Only with
      scripting on, so the page keeps a scrollbar if the script never runs. */
-  @media (scripting: enabled) {
+  @media (scripting: enabled) and (pointer: fine) {
     html {
       scrollbar-width: none;
     }

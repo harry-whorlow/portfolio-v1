@@ -8,7 +8,6 @@ self.onmessage = async ({ data }: MessageEvent<{ id: number; request: HeightmapR
     self.postMessage(
       { id: data.id, built },
       {
-        // heights is mipmaps[0], so its buffer goes over with the rest of the chain
         transfer: [
           built.position.buffer,
           built.gridUv.buffer,

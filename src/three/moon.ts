@@ -4,18 +4,15 @@ import liteMeta from './data/moon-2048x1024-5m.json';
 import liteUrl from './data/moon-2048x1024-5m.bin.gz?url';
 import colorUrl from './data/moon-color-1024x512.jpg?url';
 import { createEarth } from './earth';
-import { createPlanet, type PlanetOptions } from './planet';
+import { createPlanet } from './planet';
 
-export const createMoon = (canvas: HTMLCanvasElement, options?: PlanetOptions) =>
-  createPlanet(
-    canvas,
-    {
-      name: 'moon',
-      exaggeration: 6,
-      contourIntervalKm: 0.25,
-      lite: { meta: liteMeta, url: liteUrl },
-      full: { meta: fullMeta, url: fullUrl },
-      colorUrl,
-    },
-    { material: true, backdrop: createEarth, ...options }
-  );
+export const createMoon = (canvas: HTMLCanvasElement) =>
+  createPlanet(canvas, {
+    name: 'moon',
+    exaggeration: 6,
+    contourIntervalKm: 0.25,
+    lite: { meta: liteMeta, url: liteUrl },
+    full: { meta: fullMeta, url: fullUrl },
+    colorUrl,
+    backdrop: createEarth,
+  });

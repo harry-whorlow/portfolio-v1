@@ -129,7 +129,7 @@ const last = weeks.at(-1)?.at(-1)?.date;
   import { createGraph } from './graph';
   import type { ContributionDay } from '../../data/contributions';
   import { animationsPaused, onAnimationsPaused } from '../../utils/animations';
-  import { prefersReducedMotion } from '../../utils/motion';
+  import { prefersReducedMotion, scrollScrub } from '../../utils/motion';
   import { afterPageTransition } from '../../utils/page-transition';
 
   gsap.registerPlugin(ScrollTrigger);
@@ -203,7 +203,7 @@ const last = weeks.at(-1)?.at(-1)?.date;
     // a WebGL context and compiling its shaders on load would hold up the first paint of the hero.
     let graph: ReturnType<typeof createGraph> | undefined;
     // reduced motion skips the sweep and shows the finished graph, as the experience lines do
-    let growth = prefersReducedMotion() ? 1 : 0;
+    const sweep = { growth: prefersReducedMotion() ? 1 : 0 };
     let shown = themeColors(root);
     const build = () => {
       graph = createGraph(canvas, {
@@ -231,7 +231,7 @@ const last = weeks.at(-1)?.at(-1)?.date;
           });
         },
       });
-      graph.setGrowth(growth);
+      graph.setGrowth(sweep.growth);
       onAnimationsPaused(graph.setPaused);
     };
     const nearView = new IntersectionObserver(
@@ -243,11 +243,6 @@ const last = weeks.at(-1)?.at(-1)?.date;
       { rootMargin: '100% 0px' }
     );
     nearView.observe(canvas);
-
-    const setGrowth = (value: number) => {
-      growth = value;
-      graph?.setGrowth(value);
-    };
 
     const theme = root.closest('.theme');
     if (theme) {
@@ -275,13 +270,13 @@ const last = weeks.at(-1)?.at(-1)?.date;
     // the experience lines, and rewind the same way on the way back up.
     if (!prefersReducedMotion()) {
       ScrollTrigger.create({
+        animation: gsap.to(sweep, { growth: 1, ease: 'none', onUpdate: () => graph?.setGrowth(sweep.growth) }),
         trigger: canvas,
         start: 'top 85%',
         end: 'bottom 55%',
-        scrub: true,
+        scrub: scrollScrub(),
         refreshPriority: -1,
-        onUpdate: (self) => setGrowth(self.progress),
-        onRefresh: (self) => setGrowth(self.progress),
+        onRefresh: (self) => graph?.setGrowth(self.progress),
       });
     }
 
