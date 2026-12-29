@@ -166,7 +166,13 @@ export function horizontalLoop(
       tl.progress(progress, true);
     };
 
-    const onResize = () => refresh(true);
+    // Mobile browser controls change the viewport height mid-swipe. Only width affects the rails.
+    let viewportWidth = window.innerWidth;
+    const onResize = () => {
+      if (viewportWidth === window.innerWidth) return;
+      viewportWidth = window.innerWidth;
+      refresh(true);
+    };
 
     gsap.set(elements, { x: 0 });
     populateWidths();

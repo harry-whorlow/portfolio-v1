@@ -186,7 +186,10 @@
     });
 
     // the loop re-measures itself on resize, but only a rebuild can pick up newly added clones
+    let viewportWidth = window.innerWidth;
     window.addEventListener('resize', () => {
+      if (viewportWidth === window.innerWidth) return;
+      viewportWidth = window.innerWidth;
       rails.filter(needsFill).forEach(buildRail);
     });
 

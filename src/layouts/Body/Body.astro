@@ -378,15 +378,13 @@ const ogImageAlt = "I'm Harry, written above a contour-lined render of the moon.
 
   gsap.registerPlugin(ScrollTrigger, ScrollSmoother);
 
-  // smoothing keeps the page drifting after the user stops scrolling, so reduced motion gets native scroll
-  // Scrolling itself stays native (no ScrollTrigger.normalizeScroll): with it, GSAP drives wheel and touch scrolling
-  // in JS on the main thread, so any long task froze the page mid-scroll.
-  if (!prefersReducedMotion()) {
+  // Let the browser move the page directly during touch swipes and momentum scrolling.
+  // A transformed wrapper otherwise has to catch up whenever an animation delays a frame.
+  if (!prefersReducedMotion() && matchMedia('(pointer: fine)').matches) {
     ScrollSmoother.create({
       wrapper: '#smooth-wrapper',
       content: '#smooth-content',
       smooth: 2,
-      smoothTouch: 0.1,
       effects: true,
     });
   }

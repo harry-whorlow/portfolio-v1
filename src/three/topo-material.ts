@@ -112,16 +112,39 @@ export function createTopoMaterial(
             g1.y * (g0.x * textureGrad(map, vec2(t0.x, t1.y), dx, dy).r + g1.x * textureGrad(map, t1, dx, dy).r);
         }
 
+        // Centre the four lunar samples on the pixel, so the slope used for line
+        // width moves continuously with the terrain, even across texture cells.
+        vec3 lunarTerrain(sampler2D map, vec2 uv) {
+          vec2 size = vec2(textureSize(map, 0));
+          vec2 centre = (uv * vec2(size.x, size.y - 1.0) + 0.5) / size;
+          vec2 dx = dFdx(centre);
+          vec2 dy = dFdy(centre);
+          // Match the filter footprint to the longer pixel axis at grazing angles.
+          float lod = log2(max(length(dx * size), length(dy * size))) + 0.5;
+          float l = textureLod(map, centre - 0.5 * dx, lod).r;
+          float r = textureLod(map, centre + 0.5 * dx, lod).r;
+          float b = textureLod(map, centre - 0.5 * dy, lod).r;
+          float t = textureLod(map, centre + 0.5 * dy, lod).r;
+          return vec3(0.25 * (l + r + b + t), r - l, t - b);
+        }
+
         vec3 ramp(float t) {
           float x = clamp(t, 0.0, 1.0) * float(RAMP_SIZE - 1);
           int i = int(min(floor(x), float(RAMP_SIZE - 2)));
           return mix(uRamp[i], uRamp[i + 1], x - float(i));
         }
 
-        float contour(float h, float interval, float width) {
+        float contour(float h, float interval, float width, float slope) {
           float t = h / interval;
-          float d = abs(fract(t - 0.5) - 0.5) / fwidth(t);
+          float spacing = uCoastline ? fwidth(t) : max(slope, 0.02) / interval;
+          float d = abs(fract(t - 0.5) - 0.5) / spacing;
           float halfWidth = 0.5 * width;
+          if (!uCoastline) {
+            // At the lunar horizon several contours can share a pixel. Blend to their
+            // average coverage before the gaps between them become too small to resolve.
+            float line = width / (width + 0.65) * (1.0 - smoothstep(0.0, width + 0.65, d));
+            return mix(line, 0.32 * width, smoothstep(0.18, 0.55, spacing));
+          }
           return clamp(min(d + 0.5, halfWidth) - max(d - 0.5, -halfWidth), 0.0, 1.0);
         }
 
@@ -134,8 +157,12 @@ export function createTopoMaterial(
       )
       .replace(
         '#include <opaque_fragment>',
-        /* glsl */ `float vHeight = smoothHeight(uHeightMap, vGridUv);
-        if (uBlend > 0.0) vHeight = mix(vHeight, smoothHeight(uHeightMapNext, vGridUv), uBlend);
+        /* glsl */ `vec3 terrain = uCoastline
+          ? vec3(smoothHeight(uHeightMap, vGridUv), 0.0, 0.0)
+          : lunarTerrain(uHeightMap, vGridUv);
+        if (uBlend > 0.0) terrain = mix(terrain, lunarTerrain(uHeightMapNext, vGridUv), uBlend);
+        float vHeight = terrain.x;
+        float slope = length(terrain.yz);
         float heightT = clamp((vHeight - uMinKm) / (uMaxKm - uMinKm), 0.0, 1.0);
         vec3 baseColor = uHeatmap ? ramp(heightT) : vec3(1.0);
         vec3 minorColor = uHeatmap ? baseColor : vec3(mix(0.15, 1.0, heightT));
@@ -148,10 +175,10 @@ export function createTopoMaterial(
           baseColor = minorColor;
         }
         float lineHeight = vHeight - uContourShift;
-        float minorLine = contour(lineHeight, uContourInterval, 0.6);
+        float minorLine = contour(lineHeight, uContourInterval, 0.6, slope);
         float majorLine = uCoastline
           ? levelLine(vHeight, 1.6)
-          : contour(lineHeight, uContourInterval * ${MAJOR_EVERY}.0, 1.2);
+          : contour(lineHeight, uContourInterval * ${MAJOR_EVERY}.0, 1.2, slope);
         outgoingLight = mix(uFillColor, minorColor, minorLine * 0.6);
         outgoingLight = mix(outgoingLight, baseColor, majorLine);
         #include <opaque_fragment>`
