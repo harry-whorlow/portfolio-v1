@@ -1,4 +1,5 @@
 ---
+import FigureScale from '../components/FigureScale.astro';
 import Body from '../layouts/Body/Body.astro';
 
 import TextScroller from '../components/TextScroller/index.astro';
@@ -26,15 +27,19 @@ const progressColors = [RAMP[2], RAMP[4], RAMP[6]];
       id="first-section"
       aria-labelledby="hero-title"
       class="first-section relative h-svh w-full overflow-hidden md:h-screen">
-      <canvas id="moon-canvas" class="block h-full w-full" aria-hidden="true"></canvas>
-
-      <div class="pointer-events-none absolute top-0 left-0 p-5 md:p-12">
-        <h1 id="hero-title" class="text-[17vw] leading-none font-bold md:text-[10rem]">
-          I'm Harry,
+      <div class="plot-grid hero-grid" aria-hidden="true"></div>
+      <div class="hero-copy pointer-events-none absolute top-0 left-0">
+        <FigureScale label="Fig. 01" />
+        <h1 id="hero-title" class="page-heading">
+          <span class="hero-word">I'm</span>{' '}<span class="hero-word"
+            >Harry<span class="hero-comma" style={`--comma-color: ${RAMP[6]}`}>,</span></span
+          >
         </h1>
-        <p class="mt-4 text-sm md:text-base">I build tools, teams, and occasionally climb stuff.</p>
+        <p class="hero-intro">I build tools, teams, and occasionally climb stuff.</p>
       </div>
 
+      <!-- after the copy, so the moon's terrain rises in front of the heading as the camera tilts -->
+      <canvas id="moon-canvas" class="absolute bottom-0 block w-full" aria-hidden="true"></canvas>
       <HorizontalProgress colors={progressColors} />
     </section>
 
@@ -44,38 +49,40 @@ const progressColors = [RAMP[2], RAMP[4], RAMP[6]];
       <section id="second-section" aria-labelledby="open-source-title" class="relative flex min-h-screen flex-col">
         <TextScroller />
 
-        <div class="p-5 md:p-10">
-          <OpenSourceTitle color={RAMP[4]} branchColors={[RAMP[2], RAMP[6]]} />
+        <div class="open-copy">
+          <OpenSourceTitle />
 
-          <p class="mt-4 w-full text-sm md:w-200 md:text-base">
-            I've been contributing to open source for two years now, with commits across the ecosystem and encounters
-            with developers all over the globe.
-          </p>
+          <div class="open-story plot-rule">
+            <p class="open-lead">
+              I've been contributing to open source for two years now, with commits across the ecosystem and encounters
+              with developers all over the globe.
+            </p>
 
-          <p class="mt-4 w-full text-sm md:w-200 md:text-base">
-            Most of that time has been spent with TanStack. On <time datetime="2025-03-07">07/03/25</time>, after a few
-            months of implementing features, fixing bugs and documenting APIs,{' '}
-            <a
-              href="https://www.linkedin.com/in/corbincrutchley/"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="theme-link underline">
-              Corbin Crutchley<span class="sr-only"> (opens in a new tab)</span>
-            </a>{' '}
-            messaged me to check my email. There, shining in my inbox, was the subject line:{' '}
-            <mark class="os-highlight px-1 text-black" style={`--highlight-color: ${RAMP[2]}`}>
-              @crutchcorn has invited you to join the @TanStack organization
-            </mark>
-            . Since then, it's given me opportunities I'm fortunate to have and friendships I'll be forever thankful
-            for.
-          </p>
+            <p class="mt-5 text-sm md:text-base">
+              Most of that time has been spent with TanStack. On <time datetime="2025-03-07">07/03/25</time>, after a few
+              months of implementing features, fixing bugs and documenting APIs,{' '}
+              <a
+                href="https://www.linkedin.com/in/corbincrutchley/"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="theme-link underline">
+                Corbin Crutchley<span class="sr-only"> (opens in a new tab)</span>
+              </a>{' '}
+              messaged me to check my email. There, shining in my inbox, was the subject line:{' '}
+              <mark class="os-highlight px-1" style={`--highlight-color: ${RAMP[2]}`}>
+                @crutchcorn has invited you to join the @TanStack organization
+              </mark>
+              . Since then, it's given me opportunities I'm fortunate to have and friendships I'll be forever thankful
+              for.
+            </p>
 
-          <p class="mt-4 w-full text-sm md:w-200 md:text-base">
-            On its face, open source is a strange thing: people giving up their free time so faceless mega corporations™
-            can profit from their labour. But there's something to it, something about programming in the dead of night
-            on features a developer somewhere in the world will use. You'll probably never meet them, but for a moment,
-            you're building something together.
-          </p>
+            <p class="mt-5 text-sm md:text-base">
+              On its face, open source is a strange thing: people giving up their free time so faceless mega corporations™
+              can profit from their labour. But there's something to it, something about programming in the dead of night
+              on features a developer somewhere in the world will use. You'll probably never meet them, but for a moment,
+              you're building something together.
+            </p>
+          </div>
 
           <ContributionGraph />
 
@@ -150,6 +157,144 @@ const progressColors = [RAMP[2], RAMP[4], RAMP[6]];
   </div>
 
   <style>
+    .hero-grid {
+      position: absolute;
+      inset: 0;
+      mask-image: linear-gradient(black, transparent 80%);
+    }
+
+    .hero-copy {
+      width: 100%;
+      padding: var(--page-top) var(--page-gutter);
+    }
+
+    .hero-copy > :global(.figure-scale) {
+      margin-right: calc(var(--nav-clearance) - var(--page-gutter));
+    }
+
+    .hero-word {
+      display: inline-block;
+      font-family: inherit;
+    }
+
+    /* the two words lift into view one after the other */
+    @media (prefers-reduced-motion: no-preference) {
+      .hero-word {
+        animation: lift 850ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+      }
+
+      .hero-word + .hero-word {
+        animation-delay: 80ms;
+      }
+
+      @keyframes lift {
+        from {
+          clip-path: inset(0 0 100%);
+          transform: translateY(0.32em);
+        }
+        to {
+          clip-path: inset(0 0 -25%);
+          transform: translateY(0);
+        }
+      }
+    }
+
+    .hero-comma {
+      font-family: inherit;
+      color: var(--comma-color);
+    }
+
+    .hero-intro {
+      margin-top: var(--intro-gap);
+      font-size: var(--intro-size);
+      line-height: var(--intro-leading);
+      text-wrap: balance;
+    }
+
+    .open-copy {
+      padding: clamp(3rem, 7vw, 7rem) var(--nav-clearance) 0 var(--page-gutter);
+    }
+
+    .open-story {
+      margin-top: clamp(2rem, 3vw, 4rem);
+      padding-top: clamp(1.5rem, 3vw, 3rem);
+      line-height: 1.75;
+    }
+
+    .open-story > p {
+      line-height: inherit;
+    }
+
+    .open-story .open-lead {
+      font: 500 clamp(1.625rem, 3.1vw, 3.75rem) / 1.1 'Alliance Neue', sans-serif;
+      letter-spacing: -0.025em;
+      text-wrap: pretty;
+    }
+
+    @media (width < 36rem) {
+      .open-story {
+        margin-top: 1.5rem;
+        overflow-wrap: anywhere;
+      }
+
+      .open-story .open-lead {
+        font-size: clamp(1.25rem, 5.75vw, 1.625rem);
+        line-height: 1.18;
+        text-wrap: balance;
+      }
+    }
+
+    /* on wide screens the lead sits in a column beside the rest of the story */
+    @media (width >= 60rem) {
+      .open-story {
+        display: grid;
+        grid-template-columns: 2fr 3fr;
+        column-gap: 8%;
+        row-gap: 1.5rem;
+        align-items: start;
+      }
+
+      .open-lead {
+        grid-row: span 2;
+      }
+
+      .open-story > p {
+        margin: 0;
+        max-width: 66ch;
+      }
+    }
+
+    @media (max-aspect-ratio: 4/5) {
+      .hero-word {
+        display: block;
+      }
+    }
+
+    @media (min-aspect-ratio: 2/1) {
+      .hero-intro {
+        max-width: 35vw;
+      }
+    }
+
+    /* --moon-frame is read by the planet (three/planet.ts): the share of the opening shot the canvas shows, so the
+       horizon starts low and sweeps up past the heading as the camera tilts */
+    #moon-canvas {
+      height: 100%;
+      --moon-frame: 0.92;
+    }
+
+    @media (width < 48rem) {
+      .hero-intro {
+        max-width: min(29ch, 66vw);
+      }
+    }
+
+    @media (max-aspect-ratio: 1/1), (max-height: 620px) {
+      #moon-canvas {
+        --moon-frame: 0.78;
+      }
+    }
+
     .theme {
       --theme-bg: #000;
       --theme-fg: var(--main-text-light);
@@ -183,6 +328,7 @@ const progressColors = [RAMP[2], RAMP[4], RAMP[6]];
     }
 
     .os-highlight {
+      color: inherit;
       background-image: linear-gradient(var(--highlight-color), var(--highlight-color));
       background-repeat: no-repeat;
       background-color: transparent;
@@ -252,6 +398,11 @@ const progressColors = [RAMP[2], RAMP[4], RAMP[6]];
 
       // staggered so the bars arrive one after another, together spanning the whole pin
       intro.to('.progress-bar', { scaleX: 1, duration: 0.8, stagger: 0.1 }, 0);
+
+      // the moon's canvas sits in front of the heading, so its terrain covers the copy as the camera tilts; the copy
+      // drifts up and fades out as it goes under
+      intro.to('.hero-copy', { opacity: 0, duration: 0.2 }, 0.32);
+      if (!prefersReducedMotion()) intro.to('.hero-copy', { yPercent: -10, duration: 0.52 }, 0);
 
       // once the experience lines reach the left edge, go back to dark and bring in the next section
       const fourth = document.querySelector<HTMLElement>('#fourth-section')!;

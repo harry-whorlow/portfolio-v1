@@ -15,9 +15,9 @@ const parts = dates.map((value) => {
 });
 ---
 
-<li class="exp-job">
+<li class="exp-job plot-rule">
   <h3 class="text-2xl font-bold md:text-4xl">{company}</h3>
-  <p class="mt-2 text-sm md:text-base">
+  <p class="exp-dates mt-3 text-xs md:text-sm">
     {parts.map(({ datetime, label }, i) => (
       <>
         {i > 0 && ' - '}
@@ -26,7 +26,7 @@ const parts = dates.map((value) => {
     ))}
   </p>
   {Astro.slots.has('default') && (
-    <div class="exp-description mt-4 w-full text-sm md:w-200 md:text-base">
+    <div class="exp-description mt-5 text-sm md:text-base">
       <slot />
     </div>
   )}
@@ -38,6 +38,48 @@ const parts = dates.map((value) => {
   @media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
     .exp-job {
       opacity: 0;
+    }
+  }
+
+  .exp-job {
+    max-width: 72ch;
+    overflow-wrap: anywhere;
+    padding-top: 1.5rem;
+  }
+
+  .exp-dates {
+    letter-spacing: 0.06em;
+  }
+
+  .exp-description {
+    line-height: 1.75;
+  }
+
+  /* on wide screens the company and dates take a column beside the description */
+  @media (width >= 64rem) {
+    .exp-job {
+      display: grid;
+      grid-template-columns: 36% 1fr;
+      column-gap: 5%;
+      grid-template-rows: auto 1fr;
+      max-width: none;
+      padding-top: 2.25rem;
+    }
+
+    .exp-job h3 {
+      font-size: clamp(1.675rem, 2.85vw, 3.5rem);
+      letter-spacing: -0.03em;
+      line-height: 1.08;
+    }
+
+    .exp-dates {
+      grid-column: 1;
+    }
+
+    .exp-description {
+      grid-area: 1 / 2 / 3 / 3;
+      max-width: 66ch;
+      margin-top: 0;
     }
   }
 

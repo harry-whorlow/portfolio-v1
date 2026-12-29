@@ -38,8 +38,9 @@ const PADDING = 1.08;
 const CROP_TOP = 0.19;
 const CROP_BOTTOM = 0.2;
 
-const GROW_STAGGER = 0.6;
-const GROW_SECONDS = 1.6;
+// the entrance is scrubbed by scroll (setGrowth), sweeping across the weeks left to right like the page's other
+// reveals: each column starts this share of the sweep after the first, so several are growing at once
+const GROW_STAGGER = 1.4;
 const UPDATE_SECONDS = 1.2;
 
 const WAVE_LIFT = 0.6;
@@ -181,8 +182,8 @@ export const createGraph = (canvas: HTMLCanvasElement, { weeks, colors, onHover,
   };
 
   let bars: Bar[] = target(weeks).map((bar) => ({ ...bar, from: bar.to }));
+  // 0 to 1, set from scroll
   let growth = 0;
-  let rising = false;
   let progress = 1;
   let paused = false;
   let visible = false;
@@ -195,15 +196,14 @@ export const createGraph = (canvas: HTMLCanvasElement, { weeks, colors, onHover,
   let waveStrength = 0;
 
   const matrix = new THREE.Matrix4();
-  const place = (mesh: THREE.InstancedMesh, i: number, x: number, y: number, z: number, height: number) => {
-    const width = height > 0 ? 1 : 0;
+  const place = (mesh: THREE.InstancedMesh, i: number, x: number, y: number, z: number, height: number, size = 1) => {
+    const width = height > 0 ? size : 0;
     matrix.makeScale(width, 1, width).setPosition(x, y, z);
     mesh.setMatrixAt(i, matrix);
     (mesh.geometry.getAttribute('barHeight') as THREE.InstancedBufferAttribute).setX(i, height);
   };
 
   const risen = (delay: number) => easeOut(clamp01(growth * (1 + GROW_STAGGER) - delay));
-  const growthGoal = () => (paused || rising ? 1 : 0);
   const lifts = new Float32Array(CAPACITY);
 
   const layout = () => {
@@ -214,14 +214,15 @@ export const createGraph = (canvas: HTMLCanvasElement, { weeks, colors, onHover,
       const z = from.z + (to.z - from.z) * t;
       let os = (from.os + (to.os - from.os) * t) * g;
       let own = (from.own + (to.own - from.own) * t) * g;
-      let tile = os + own < EMPTY_HEIGHT ? EMPTY_HEIGHT : 0;
+      // the base tiles grow in with the same left to right stagger as the bars, rising and spreading out to full size
+      let tile = os + own < EMPTY_HEIGHT * g ? EMPTY_HEIGHT * g : 0;
       const lift = lifts[i] * g;
       if (own > 0) own += lift;
       else if (os > 0) os += lift;
       else tile += lift;
       place(openSource, i, x, 0, z, os);
       place(personal, i, x, os, z, own);
-      place(empty, i, x, 0, z, tile);
+      place(empty, i, x, 0, z, tile, g);
       matrix.makeScale(CELL, Math.max(os + own, EMPTY_HEIGHT), CELL).setPosition(x, 0, z);
       picker.setMatrixAt(i, matrix);
     });
@@ -281,7 +282,9 @@ export const createGraph = (canvas: HTMLCanvasElement, { weeks, colors, onHover,
     );
   };
 
-  const breathing = () => growth >= 1 && !transitioning && !paused;
+  // the ripple runs during the scroll sweep too, not only once it's finished: each bar's lift is scaled by how far
+  // it has grown (see layout), so columns pick it up as they rise rather than all at once at the end
+  const breathing = () => growth > 0 && !transitioning && !paused;
 
   const wave = (dt: number) => {
     const goal = breathing() ? 1 : 0;
@@ -302,13 +305,6 @@ export const createGraph = (canvas: HTMLCanvasElement, { weeks, colors, onHover,
     const dt = last ? Math.min((now - last) / 1000, 0.1) : 0;
     last = now;
 
-    const goal = growthGoal();
-    if (growth !== goal) {
-      const step = dt / GROW_SECONDS;
-      growth = goal > growth ? Math.min(goal, growth + step) : Math.max(goal, growth - step);
-      layout();
-    }
-
     if (transitioning) {
       progress = clamp01((now - transitionStart) / (UPDATE_SECONDS * 1000));
       if (progress >= 1) transitioning = false;
@@ -327,7 +323,7 @@ export const createGraph = (canvas: HTMLCanvasElement, { weeks, colors, onHover,
 
   const schedule = () => {
     if (frame || !visible) return;
-    if (growth === growthGoal() && !transitioning && !breathing() && !waveStrength && !dirty) {
+    if (!transitioning && !breathing() && !waveStrength && !dirty) {
       last = 0;
       return;
     }
@@ -351,13 +347,6 @@ export const createGraph = (canvas: HTMLCanvasElement, { weeks, colors, onHover,
 
   new ResizeObserver(() => (resize(), schedule())).observe(canvas);
 
-  // Off-screen frames don't run, so finish any exit instantly rather than leaving it frozen mid-way.
-  const settleHidden = () => {
-    if (visible || growthGoal() !== 0 || growth === 0) return;
-    growth = 0;
-    layout();
-  };
-
   new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting;
     if (visible) schedule();
@@ -367,7 +356,6 @@ export const createGraph = (canvas: HTMLCanvasElement, { weeks, colors, onHover,
         frame = 0;
         last = 0;
       }
-      settleHidden();
     }
   }).observe(canvas);
 
@@ -375,9 +363,12 @@ export const createGraph = (canvas: HTMLCanvasElement, { weeks, colors, onHover,
   resize();
 
   return {
-    setRising: (value: boolean) => {
-      rising = value;
-      settleHidden();
+    // scroll-driven entrance: 0 empty, 1 fully grown
+    setGrowth: (value: number) => {
+      const next = clamp01(value);
+      if (next === growth) return;
+      growth = next;
+      layout();
       schedule();
     },
     setData: (weeks: ContributionDay[][]) => {
@@ -407,8 +398,8 @@ export const createGraph = (canvas: HTMLCanvasElement, { weeks, colors, onHover,
         transitioning = false;
         progress = 1;
       }
+      // the entrance follows scroll, like the page's other reveals, so pausing only stops the ambient wave
       if (paused) {
-        growth = 1;
         waveStrength = 0;
         lifts.fill(0);
       }

@@ -1,47 +1,99 @@
 ---
 import Body from '../layouts/Body/Body.astro';
 import Actionable from '../components/Actionable/index.astro';
+import FigureScale from '../components/FigureScale.astro';
+
+const downloads = [
+  { format: 'human', file: 'humans', title: 'Humans.cv', note: 'Organic - No updates available.' },
+  { format: 'ats', file: 'machines', title: 'Robots.cv', note: 'Soulless - The robots (ATS) will be happy.' },
+];
 ---
 
 <Body title="Projekt Neu | CV" description="Download my CV, one for humans and one for the robots (ATS).">
-  <div class="flex flex-col items-center justify-center min-h-screen p-6 md:p-10">
-    <section class="flex flex-col gap-6 items-center">
-      <h1 class="font-bold text-4xl sm:text-5xl md:text-7xl lg:text-8xl text-center">Big Data is watching YOU</h1>
-
-      <div class="flex flex-col md:flex-row gap-4 mt-6 md:mt-10 w-full max-w-5xl justify-center">
+  <section class="cv plot-grid" aria-labelledby="cv-title">
+    <FigureScale label="Curriculum vitae" />
+    <h1 id="cv-title">
+      Big Data is
+      <br />
+      watching YOU
+    </h1>
+    <div class="downloads plot-rule">
+      {downloads.map(({ format, file, title, note }) => (
         <Actionable xActionableOffset={10} yActionableOffset={10}>
-          <a
-            class="flex flex-col items-center p-5 border border-gray-300 rounded-lg bg-transparent transition-shadow hover:shadow-md hover:shadow-gray-400/40 w-full md:w-auto"
-            href="/cv/harry-whorlow.humans.cv.pdf"
-            data-cv-format="human"
-            download>
-            <h2 class="mb-2 font-bold text-2xl sm:text-3xl md:text-5xl text-center">Humans.cv</h2>
-            <span class="text-sm sm:text-base text-center">Organic - No updates available.</span>
+          <a class="plot-frame" href={`/cv/harry-whorlow.${file}.cv.pdf`} data-cv-format={format} download>
+            <span class="download-label">Download PDF ↓</span>
+            <h2>{title}</h2>
+            <span>{note}</span>
           </a>
         </Actionable>
-
-        <Actionable xActionableOffset={10} yActionableOffset={10}>
-          <a
-            class="flex flex-col items-center p-5 border border-gray-300 rounded-lg bg-transparent transition-shadow hover:shadow-md hover:shadow-gray-400/40 w-full md:w-auto"
-            href="/cv/harry-whorlow.machines.cv.pdf"
-            data-cv-format="ats"
-            download>
-            <h2 class="mb-2 font-bold text-2xl sm:text-3xl md:text-5xl text-center">Robots.cv</h2>
-            <span class="text-sm sm:text-base text-center">Soulless - The robots (ATS) will be happy.</span>
-          </a>
-        </Actionable>
-      </div>
-    </section>
-  </div>
+      ))}
+    </div>
+  </section>
 
   <style>
-    /* the layout's backdrop is black; this page is set dark on light */
-    :global(html) {
-      background-color: #fff;
+    .cv {
+      min-height: 100svh;
+      padding: var(--page-top) var(--nav-clearance) var(--controls-clearance, 3rem) var(--page-gutter);
+      background-color: var(--grey-light-main);
+      color: var(--main-text-dark);
     }
 
-    #overlay-base {
+    h1 {
+      font-size: min(11vw, 17svh, calc((100vw - var(--nav-clearance) - var(--page-gutter)) / 6.5));
+      font-weight: 700;
+      letter-spacing: -0.035em;
+      line-height: 0.96;
+      margin-block: 6svh;
+    }
+
+    .downloads {
+      display: grid;
+      gap: 1.5rem;
+      padding-top: 2rem;
+    }
+
+    @media (width >= 48rem) {
+      .downloads {
+        grid-template-columns: repeat(2, 1fr);
+      }
+    }
+
+    @media (width < 48rem) and (height < 42rem) {
+      h1 {
+        margin-block: 3svh;
+      }
+
+      .downloads {
+        gap: 1rem;
+        padding-top: 1.25rem;
+      }
+    }
+
+    a {
+      display: block;
+      height: 100%;
+      padding: clamp(1rem, 3vw, 3rem);
       background-color: var(--grey-light-main);
+      outline: 1px solid var(--rule);
+      font-size: clamp(0.8125rem, 1.1vw, 1rem);
+    }
+
+    a:hover,
+    a:focus-visible {
+      background-color: var(--main-text-dark);
+      color: var(--main-text-light);
+    }
+
+    .download-label {
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+    }
+
+    h2 {
+      margin-block: 1.5rem 0.5rem;
+      font-size: clamp(1.75rem, 4vw, 5rem);
+      font-weight: 700;
+      line-height: 1;
     }
   </style>
 

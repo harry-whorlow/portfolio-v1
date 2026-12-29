@@ -16,18 +16,18 @@ const { colors } = Astro.props;
   .progress-bars {
     position: absolute;
     right: 0;
-    bottom: 2rem;
+    bottom: var(--controls-clearance, 4rem);
     left: 0;
 
     display: flex;
     flex-direction: column;
-    gap: 0.75rem;
+    gap: var(--line-gap);
 
     pointer-events: none;
   }
 
   .progress-bar {
-    height: 2px;
+    height: var(--line-weight);
     width: 100%;
 
     background-color: var(--bar-color);
@@ -35,11 +35,5 @@ const { colors } = Astro.props;
     transform: scaleX(0);
     transform-origin: left center;
     will-change: transform;
-  }
-
-  @media (width < 48rem) {
-    .progress-bars {
-      bottom: 4rem;
-    }
   }
 </style>

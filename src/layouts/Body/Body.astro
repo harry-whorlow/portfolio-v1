@@ -1,4 +1,5 @@
 ---
+import './plot.css';
 import { getImage } from 'astro:assets';
 
 // components
@@ -358,8 +359,10 @@ const ogImageAlt = "I'm Harry, written above a contour-lined render of the moon.
       </div>
     </main>
 
-    <SegmentedNav />
-    <slot name="fixed" />
+    <div class="site-controls">
+      <SegmentedNav />
+      <slot name="fixed" />
+    </div>
   </body>
 </html>
 
@@ -400,6 +403,61 @@ const ogImageAlt = "I'm Harry, written above a contour-lined render of the moon.
     --main-text-dark: rgb(31, 33, 36);
 
     --accent-primary: rgb(60, 134, 147);
+
+    /* layout: the page's side margin, room on the right for the nav, and the two heading sizes */
+    --page-gutter: clamp(1.25rem, 5vw, 6rem);
+    --nav-clearance: max(var(--page-gutter), 5.75rem);
+    --section-size: min(11vw, 8rem);
+
+    /* each page's opening heading (home, meetups, talks) sits at the same spot and size, with the line under it */
+    --page-top: min(5svh, var(--page-gutter));
+    --display-size: min(17vw, 21svh);
+    --display-leading: 0.94;
+    --intro-gap: clamp(1.25rem, 3.6svh, 3.5rem);
+    --intro-size: clamp(0.875rem, 1.22vw, 1.25rem);
+    --intro-leading: 1.65;
+    /* every coloured line on the page (progress bars, experience lines) shares one weight,
+       and parallel lines sit this far apart, edge to edge */
+    --line-weight: 3px;
+    --line-gap: 6px;
+    /* a faint divider in whatever colour the text is */
+    --rule: color-mix(in srgb, currentColor 28%, transparent);
+  }
+
+  @media (max-aspect-ratio: 4/5) {
+    :root {
+      --display-size: min(28vw, 13svh);
+      --display-leading: 0.88;
+    }
+  }
+
+  @media (width < 48rem) {
+    /* Astro's development toolbar otherwise covers the bottom navigation on touch screens. */
+    astro-dev-toolbar {
+      display: none !important;
+    }
+
+    :root {
+      --nav-clearance: var(--page-gutter);
+      --line-weight: 2px;
+      --line-gap: 4px;
+      --controls-clearance: calc(6rem + env(safe-area-inset-bottom));
+      scroll-padding-bottom: var(--controls-clearance);
+    }
+  }
+
+  .page-heading {
+    font-size: var(--display-size);
+    font-weight: 700;
+    line-height: var(--display-leading);
+    letter-spacing: -0.022em;
+  }
+
+  .section-heading {
+    font-size: var(--section-size);
+    font-weight: 700;
+    letter-spacing: -0.018em;
+    line-height: 1;
   }
 
   * {

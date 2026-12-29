@@ -10,7 +10,7 @@
   <div class="rail" id="big" aria-hidden="true">
     <span class="big-text">PART TIME DEVELOPER</span>
     <span class="big-text text-high">&</span>
-    <span class="big-text">FULL TIME PROCRASTINATOR</span>
+    <span class="big-text outlined">FULL TIME PROCRASTINATOR</span>
     <span class="big-text text-low">-</span>
     <span class="big-text">OCCASIONALLY PRESENT</span>
     <span class="big-text text-mid">// &nbsp;</span>
@@ -37,19 +37,26 @@
 <style>
   #text-scroller {
     position: relative;
-    margin-top: 7rem;
+    margin-top: clamp(4rem, 7vw, 7rem);
     overflow-x: clip;
   }
 
   .big-text {
-    font-size: 8rem;
-    line-height: 8rem;
+    font-size: clamp(3rem, 7.5vw, 8rem);
+    line-height: 1.12;
+    letter-spacing: -0.02em;
     font-weight: 600;
     font-family: 'Alliance Neue', sans-serif;
   }
 
+  /* drawn as an outline in the page's text colour, so it follows the theme as it flips */
+  .big-text.outlined {
+    color: transparent;
+    -webkit-text-stroke: 0.022em var(--theme-fg);
+  }
+
   .small-text {
-    font-size: 1.5rem;
+    font-size: 0.875rem;
     font-weight: 400;
     font-family: 'Ingram Mono', monospace;
   }
@@ -64,6 +71,13 @@
     z-index: 100;
   }
 
+  /* the small rail runs between two faint rules */
+  #small {
+    margin-top: 1.25rem;
+    padding-block: 0.875rem;
+    border-block: 1px solid var(--rule);
+  }
+
   .rail {
     display: flex;
   }
@@ -74,12 +88,11 @@
     }
 
     .big-text {
-      font-size: 3.5rem;
-      line-height: 3.5rem;
+      font-size: 3.125rem;
     }
 
     .small-text {
-      font-size: 1rem;
+      font-size: 0.75rem;
     }
 
     span {

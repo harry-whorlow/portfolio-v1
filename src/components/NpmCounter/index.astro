@@ -5,8 +5,8 @@ const { total, packages } = await getNpmDownloads();
 const formatted = new Intl.NumberFormat('en-GB').format(total);
 ---
 
-<figure class="npm-counter mt-16" data-npm-counter data-total={total} hidden={!total}>
-  <p class="npm-total text-[18vw] leading-none font-bold md:text-[8rem]" aria-hidden="true" data-odometer>
+<figure class="npm-counter plot-rule mt-16" data-npm-counter data-total={total} hidden={!total}>
+  <p class="npm-total leading-none font-bold" aria-hidden="true" data-odometer>
     {formatted}
   </p>
   <figcaption class="mt-2 text-sm md:text-base">
@@ -18,10 +18,21 @@ const formatted = new Intl.NumberFormat('en-GB').format(total);
 </figure>
 
 <style>
+  figure {
+    padding-top: clamp(1.5rem, 3vw, 3rem);
+  }
+
   .npm-total {
+    font-size: clamp(2rem, 9.5vw, 6rem);
+    letter-spacing: -0.025em;
     display: flex;
     font-family: 'Alliance Neue', sans-serif;
     font-variant-numeric: tabular-nums;
+  }
+
+  /* the odometer's digits are spans, which the global stylesheet would otherwise set in Ingram */
+  .npm-total :global(span) {
+    font-family: inherit;
   }
 
   .npm-total :global(.odometer-column) {

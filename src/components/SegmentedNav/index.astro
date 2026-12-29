@@ -62,17 +62,20 @@ const active = NAV_ITEMS[activeIndex];
 </nav>
 
 <style is:global>
-  .segmented-nav {
+  .site-controls {
+    display: contents;
     --segment: 2.75rem;
     --pad: 0.25rem;
     /* a rounded rectangle; the segments inside use the inner radius so the corners stay concentric */
-    --radius: 0.875rem;
+    --radius: 0.375rem;
     --inner-radius: calc(var(--radius) - var(--pad));
     /* the inverse of the page: light on the dark theme, dark on the light one */
     --nav-bg: var(--grey-light-main);
     --nav-fg: var(--main-text-dark);
     --nav-border: rgb(0 0 0 / 0.12);
+  }
 
+  .segmented-nav {
     position: fixed;
     top: 50%;
     right: 1.25rem;
@@ -85,7 +88,7 @@ const active = NAV_ITEMS[activeIndex];
 
     color: var(--nav-fg);
     background-color: var(--nav-bg);
-    box-shadow: 0 0.5rem 2rem rgb(0 0 0 / 0.35);
+    box-shadow: 0 0.25rem 1rem rgb(0 0 0 / 0.2);
     transition:
       background-color 0.6s ease,
       border-color 0.6s ease,
@@ -96,7 +99,7 @@ const active = NAV_ITEMS[activeIndex];
   }
 
   /* the home page flips to its light theme on scroll, and the nav flips the other way with it */
-  :root:has(.theme[data-theme='light']) .segmented-nav {
+  :root:has(.theme[data-theme='light']) .site-controls {
     --nav-bg: var(--grey-dark-main);
     --nav-fg: var(--main-text-light);
     --nav-border: rgb(255 255 255 / 0.14);
@@ -112,9 +115,7 @@ const active = NAV_ITEMS[activeIndex];
 
     border-radius: var(--inner-radius);
     background-color: var(--thumb-color);
-    box-shadow:
-      0 0 0 1px rgb(0 0 0 / 0.25),
-      0 0 1rem color-mix(in srgb, var(--thumb-color) 45%, transparent);
+    box-shadow: 0 0 0 1px rgb(0 0 0 / 0.25);
 
     view-transition-name: nav-thumb;
   }
@@ -201,14 +202,60 @@ const active = NAV_ITEMS[activeIndex];
   }
 
   @media (width < 48rem) {
-    .segmented-nav {
-      --segment: 2.5rem;
-      right: 1rem;
+    .site-controls {
+      --segment: clamp(4rem, 19vw, 5rem);
+      --control-height: 3rem;
+      display: flex;
+      align-items: center;
+      position: fixed;
+      z-index: 60;
+      bottom: calc(0.75rem + env(safe-area-inset-bottom));
+      left: 50%;
+      translate: -50% 0;
+      border-radius: var(--radius);
+      background: var(--nav-bg);
+      color: var(--nav-fg);
+      border: 1px solid var(--nav-border);
+      box-shadow: 0 3px 16px rgb(0 0 0 / 0.22);
     }
 
-    /* there's no hover on touch, and the tag would cover the copy */
-    .segmented-nav-label {
-      display: none;
+    .segmented-nav {
+      position: relative;
+      inset: auto;
+      translate: none;
+      border: 0;
+      box-shadow: none;
+      background: transparent;
+    }
+
+    .segmented-nav-list {
+      flex-direction: row;
+    }
+
+    .segmented-nav-thumb {
+      top: var(--pad);
+      left: calc(var(--pad) + var(--thumb-index) * var(--segment));
+      height: var(--control-height);
+    }
+
+    .segmented-nav-link {
+      height: var(--control-height);
+      align-content: center;
+      gap: 0.25rem;
+      opacity: 0.9;
+    }
+
+    .segmented-nav-label,
+    .segmented-nav-link:is(:hover, :focus-visible) .segmented-nav-label {
+      position: static;
+      padding: 0;
+      translate: none;
+      opacity: 1;
+      color: inherit;
+      background: none;
+      font-size: 0.6875rem;
+      line-height: 1;
+      letter-spacing: 0.04em;
     }
   }
 

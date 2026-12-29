@@ -1,0 +1,103 @@
+---
+import FigureScale from './FigureScale.astro';
+import { Image } from 'astro:assets';
+import NoContent from './NoContent/index.astro';
+
+interface Props {
+  title: string;
+  artwork: ImageMetadata;
+}
+
+const { title, artwork } = Astro.props;
+---
+
+<section aria-labelledby="page-title" class="scene plot-grid">
+  <FigureScale label={title === 'Talks' ? 'Apollo / Moonwalk' : 'Apollo / Lunar module'} />
+  <div class="artwork plot-frame">
+    <Image
+      src={artwork}
+      alt=""
+      widths={[480, 800, artwork.width]}
+      sizes="(max-aspect-ratio: 1/1) min(80vw, 54svh), min(42vw, 60svh)"
+      quality={90}
+      priority
+    />
+  </div>
+  <h1 class="page-heading" id="page-title">
+    {title}
+  </h1>
+  <NoContent />
+</section>
+
+<style>
+  .scene {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    min-height: 100svh;
+    padding: var(--page-top) var(--nav-clearance) 4rem var(--page-gutter);
+    background-color: #000;
+    color: var(--main-text-light);
+  }
+
+  .artwork {
+    position: absolute;
+    z-index: -1;
+    pointer-events: none;
+    width: min(42vw, 60svh);
+    max-width: none;
+    aspect-ratio: 1;
+    bottom: 6svh;
+    right: var(--nav-clearance);
+  }
+
+  img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    filter: grayscale(1) contrast(1.09);
+    mask-image: radial-gradient(circle closest-side, black 66%, transparent 98%);
+  }
+
+  @media (max-aspect-ratio: 1/1) {
+    .page-heading {
+      font-size: min(var(--display-size), calc((100vw - var(--nav-clearance) - var(--page-gutter)) / 4.2));
+    }
+
+    .artwork {
+      width: min(calc(100vw - var(--nav-clearance) - var(--page-gutter)), 54svh);
+      bottom: auto;
+      top: 60svh;
+      transform: translateY(-50%);
+      left: var(--page-gutter);
+    }
+  }
+
+  @media (width < 48rem) {
+    .scene {
+      display: flex;
+      flex-direction: column;
+      padding-bottom: var(--controls-clearance);
+    }
+
+    .artwork {
+      position: static;
+      order: 1;
+      align-self: center;
+      transform: none;
+      margin-block: auto;
+      width: min(100%, 47svh);
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    img {
+      animation: reveal 1.1s ease-out;
+    }
+    @keyframes reveal {
+      from {
+        opacity: 0;
+      }
+    }
+  }
+</style>

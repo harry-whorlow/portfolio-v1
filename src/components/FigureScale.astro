@@ -1,0 +1,42 @@
+---
+interface Props {
+  label: string;
+}
+const { label } = Astro.props;
+---
+
+<div class="figure-scale" aria-hidden="true">
+  {label}
+  <i></i>
+</div>
+
+<style>
+  .figure-scale {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    margin-bottom: clamp(1rem, 3svh, 2.5rem);
+    font:
+      500 clamp(0.6875rem, 0.9vw, 0.875rem) / 1 'Ingram Mono',
+      monospace;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    opacity: 0.8;
+  }
+
+  i {
+    flex: 1;
+    height: 9px;
+    background:
+      repeating-linear-gradient(90deg, currentColor 0 1px, transparent 1px 60px),
+      repeating-linear-gradient(90deg, currentColor 0 1px, transparent 1px 10px) left center / 100% 3px no-repeat;
+    opacity: 0.6;
+  }
+
+  .figure-scale::after {
+    content: '';
+    width: clamp(2rem, 5vw, 5rem);
+    height: 10px;
+    background: repeating-linear-gradient(125deg, currentColor 0 2px, transparent 2px 6px);
+  }
+</style>

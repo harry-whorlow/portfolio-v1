@@ -232,6 +232,11 @@ export function createPlanet(
       homeQuaternion.fromArray(start.camera.quaternion);
     }
     planet.quaternion.fromArray(start.planet.quaternion);
+  } else {
+    // Put the poles on the horizontal axis, outside the visible lunar cap.
+    // Start over the cratered far side and keep the original downward drift.
+    planet.rotateZ(-Math.PI / 2);
+    planet.rotateY(Math.PI / 2);
   }
   camera.position.copy(start ? new THREE.Vector3(...start.camera.position) : homePosition);
   camera.quaternion.copy(start ? new THREE.Quaternion(...start.camera.quaternion) : homeQuaternion);
@@ -245,11 +250,17 @@ export function createPlanet(
     scene.add(backdrop);
   }
 
+  let topAngle = 0;
   const resize = () => {
     const { clientWidth, clientHeight } = canvas;
     renderer.setSize(clientWidth, clientHeight, false);
-    camera.aspect = clientWidth / clientHeight;
-    camera.updateProjectionMatrix();
+    if (!clientWidth || !clientHeight) return;
+    // Extend the opening shot upward so the horizon can sweep all the way past the heading.
+    const frame = parseFloat(getComputedStyle(canvas).getPropertyValue('--moon-frame')) || 1;
+    const frameHeight = clientHeight * frame;
+    camera.setViewOffset(clientWidth, frameHeight, 0, frameHeight - clientHeight, clientWidth, clientHeight);
+    const halfFov = THREE.MathUtils.degToRad(camera.fov / 2);
+    topAngle = Math.atan((2 / frame - 1) * Math.tan(halfFov));
     needsRender = true;
   };
   const observer = new ResizeObserver(resize);
@@ -302,8 +313,7 @@ export function createPlanet(
     const facing = Math.atan2(centerInView.z, centerInView.y);
     const spread = Math.acos(planetRadius / reach);
     const lowestAngle = Math.atan(Math.min(Math.tan(facing + spread), Math.tan(facing - spread)));
-    const halfFov = THREE.MathUtils.degToRad(camera.fov / 2);
-    return scrollProgress * (lowestAngle - halfFov);
+    return scrollProgress * (lowestAngle - topAngle);
   };
 
   const right = new THREE.Vector3();
@@ -330,7 +340,8 @@ export function createPlanet(
     } else {
       spin.multiplyScalar(Math.exp(-SPIN_DAMPING * dt));
       planet.rotateOnWorldAxis(up, spin.x * dt);
-      planet.rotateOnWorldAxis(right, (spin.y + (autoSpin && !paused ? AUTO_SPIN : 0)) * dt);
+      planet.rotateOnWorldAxis(right, spin.y * dt);
+      if (autoSpin && !paused) planet.rotateY(AUTO_SPIN * dt);
     }
     pendingX = 0;
     pendingY = 0;
@@ -496,6 +507,12 @@ export function createPlanet(
     ready,
     setScroll(progress) {
       scrollProgress = THREE.MathUtils.clamp(progress, 0, 1);
+      // Let the distant Earth recede before its dark side crosses the white lettering.
+      if (backdrop) {
+        const scale = 1 - THREE.MathUtils.smoothstep(scrollProgress, 0, 0.065);
+        backdrop.visible = scale > 0;
+        backdrop.scale.setScalar(scale);
+      }
       needsRender = true;
     },
     setPaused(value) {

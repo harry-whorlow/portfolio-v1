@@ -22,10 +22,11 @@ const TAIL = 'yet';
 
 <style>
   .no-content {
-    margin-top: 2rem;
+    /* sits under the page heading like the home page's intro line */
+    margin-top: var(--intro-gap);
     font-family: 'Ingram Mono', monospace;
-    font-size: clamp(1.25rem, 4vw, 2.5rem);
-    line-height: 1.2;
+    font-size: var(--intro-size);
+    line-height: var(--intro-leading);
     white-space: nowrap;
     color: var(--main-text-light);
   }

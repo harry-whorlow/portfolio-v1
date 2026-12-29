@@ -63,8 +63,16 @@ interface Props {}
 
   @media (width < 48rem) {
     .animation-toggle {
-      right: 1rem;
-      bottom: 1rem;
+      position: relative;
+      inset: auto;
+      width: 2.75rem;
+      height: var(--control-height);
+      border: 0;
+      border-left: 1px solid var(--nav-border);
+      border-radius: 0;
+      color: inherit;
+      mix-blend-mode: normal;
+      opacity: 1;
     }
   }
 </style>

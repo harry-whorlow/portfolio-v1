@@ -1,0 +1,64 @@
+/* The major grid and the dots share an origin so they stay aligned on resize. */
+.plot-grid {
+  --grid-ink: color-mix(in srgb, currentColor 10%, transparent);
+  --dot-ink: color-mix(in srgb, currentColor 25%, transparent);
+  background-image:
+    linear-gradient(var(--grid-ink) 1px, transparent 1px), linear-gradient(90deg, var(--grid-ink) 1px, transparent 1px),
+    radial-gradient(circle at 1px 1px, var(--dot-ink) 0.8px, transparent 1.1px);
+  background-size:
+    120px 120px,
+    120px 120px,
+    12px 12px;
+  background-position: var(--page-gutter) var(--page-top);
+}
+
+.plot-rule {
+  position: relative;
+  border-top: 1px solid var(--rule);
+}
+
+.plot-rule::before {
+  content: '';
+  position: absolute;
+  inset: -6px -5px auto;
+  height: 11px;
+  background:
+    linear-gradient(currentColor 0 0) left center / 11px 1px,
+    linear-gradient(currentColor 0 0) 5px center / 1px 100%,
+    linear-gradient(currentColor 0 0) right center / 11px 1px,
+    linear-gradient(currentColor 0 0) right 5px center / 1px 100%;
+  background-repeat: no-repeat;
+  pointer-events: none;
+}
+
+.plot-frame {
+  --corner: linear-gradient(currentColor 0 0);
+  background-image:
+    var(--corner), var(--corner), var(--corner), var(--corner), var(--corner), var(--corner), var(--corner),
+    var(--corner);
+  background-position:
+    left top,
+    left top,
+    right top,
+    right top,
+    left bottom,
+    left bottom,
+    right bottom,
+    right bottom;
+  background-size:
+    16px 2px,
+    2px 16px;
+  background-repeat: no-repeat;
+}
+
+@media (width < 48rem) {
+  .plot-grid {
+    --grid-ink: color-mix(in srgb, currentColor 8%, transparent);
+    --dot-ink: color-mix(in srgb, currentColor 19%, transparent);
+    background-size: 96px 96px, 96px 96px, 12px 12px;
+  }
+
+  .plot-frame {
+    background-size: 12px 1px, 1px 12px;
+  }
+}
